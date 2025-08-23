@@ -1,12 +1,14 @@
+// api/src/routes/auth.js
 require('dotenv').config();
-console.log('JWT_SECRET at startup:', process.env.JWT_SECRET);
 const express    = require('express');
 const bcrypt     = require('bcryptjs');
 const jwt        = require('jsonwebtoken');
 const nodemailer = require('nodemailer');
 const { User }   = require('../../models');
+const db         = require('../../models'); // Add this for delete account
 const speakeasy  = require('speakeasy');
 const qrcode     = require('qrcode');
+const passport   = require('../../config/passport'); // Correct path
 
 const router = express.Router();
 
@@ -27,7 +29,7 @@ async function makeTransporter() {
     });
   }
 
-  return nodemailer.createTransport({
+  return nodemailer.createTransporter({
     host: process.env.SMTP_HOST,
     port: parseInt(process.env.SMTP_PORT, 10),
     secure: false,
@@ -37,6 +39,79 @@ async function makeTransporter() {
     }
   });
 }
+
+// ─── OAuth Routes ──────────────────────────────────────────────────────────────
+
+// Google OAuth
+router.get('/google', passport.authenticate('google', { 
+  scope: ['profile', 'email'] 
+}));
+
+router.get('/google/callback', 
+  passport.authenticate('google', { session: false, failureRedirect: `${process.env.FRONTEND_BASE_URL}/login?error=oauth_failed` }),
+  async (req, res) => {
+    try {
+      const user = req.user;
+      
+      const accessToken = jwt.sign(
+        { userId: user.id, email: user.email },
+        process.env.JWT_SECRET,
+        { expiresIn: process.env.JWT_ACCESS_EXPIRES_IN }
+      );
+
+      const refreshToken = jwt.sign(
+        { userId: user.id },
+        process.env.JWT_REFRESH_SECRET || process.env.JWT_SECRET,
+        { expiresIn: process.env.JWT_REFRESH_EXPIRES_IN || '7d' }
+      );
+
+      // Redirect to frontend with tokens
+      const redirectUrl = user.setup_complete 
+        ? `${process.env.FRONTEND_BASE_URL}/dashboard`
+        : `${process.env.FRONTEND_BASE_URL}/setup`;
+      
+      res.redirect(`${redirectUrl}?token=${accessToken}&refresh=${refreshToken}`);
+    } catch (error) {
+      console.error('Google OAuth callback error:', error);
+      res.redirect(`${process.env.FRONTEND_BASE_URL}/login?error=oauth_failed`);
+    }
+  }
+);
+
+// GitHub OAuth
+router.get('/github', passport.authenticate('github', { 
+  scope: ['user:email'] 
+}));
+
+router.get('/github/callback',
+  passport.authenticate('github', { session: false, failureRedirect: `${process.env.FRONTEND_BASE_URL}/login?error=oauth_failed` }),
+  async (req, res) => {
+    try {
+      const user = req.user;
+      
+      const accessToken = jwt.sign(
+        { userId: user.id, email: user.email },
+        process.env.JWT_SECRET,
+        { expiresIn: process.env.JWT_ACCESS_EXPIRES_IN }
+      );
+
+      const refreshToken = jwt.sign(
+        { userId: user.id },
+        process.env.JWT_REFRESH_SECRET || process.env.JWT_SECRET,
+        { expiresIn: process.env.JWT_REFRESH_EXPIRES_IN || '7d' }
+      );
+
+      const redirectUrl = user.setup_complete 
+        ? `${process.env.FRONTEND_BASE_URL}/dashboard`
+        : `${process.env.FRONTEND_BASE_URL}/setup`;
+      
+      res.redirect(`${redirectUrl}?token=${accessToken}&refresh=${refreshToken}`);
+    } catch (error) {
+      console.error('GitHub OAuth callback error:', error);
+      res.redirect(`${process.env.FRONTEND_BASE_URL}/login?error=oauth_failed`);
+    }
+  }
+);
 
 // ─── Register ──────────────────────────────────────────────────────────────────
 router.post('/register', async (req, res) => {
@@ -154,6 +229,14 @@ router.post('/login', async (req, res) => {
     const user = await User.findOne({ where: { email } });
     if (!user) {
       return res.status(401).json({ error: 'Invalid credentials' });
+    }
+
+    // OAuth users can't login with password if they don't have one
+    if (user.oauth_provider && !user.password_hash) {
+      return res.status(400).json({ 
+        error: `Please login with ${user.oauth_provider}`,
+        oauth_provider: user.oauth_provider 
+      });
     }
 
     if (!user.email_verified) {
@@ -425,11 +508,103 @@ router.get('/user/me', authMiddleware, async (req, res) => {
     res.json({
       email: user.email,
       two_factor_enabled: user.two_factor_enabled,
-      setupComplete: user.setup_complete
+      setupComplete: user.setup_complete,
+      oauth_provider: user.oauth_provider,
+      privacy_consent_given: user.privacy_consent_given
     });
   } catch (err) {
     console.error('GET /user/me error:', err);
     res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+// ─── Privacy Consent ──────────────────────────────────────────────────────────
+router.post('/accept-privacy', authMiddleware, async (req, res) => {
+  try {
+    const { consent, version } = req.body;
+    
+    if (!consent) {
+      return res.status(400).json({ error: 'Consent must be explicitly given' });
+    }
+
+    await User.update({
+      privacy_consent_given: true,
+      privacy_consent_date: new Date(),
+      privacy_consent_version: version || '1.0'
+    }, {
+      where: { id: req.user.id }
+    });
+
+    res.json({ message: 'Privacy consent recorded successfully' });
+  } catch (err) {
+    console.error('Privacy consent error:', err);
+    res.status(500).json({ error: 'Failed to record consent' });
+  }
+});
+
+// ─── Privacy Settings ──────────────────────────────────────────────────────────
+router.get('/privacy-settings', authMiddleware, async (req, res) => {
+  try {
+    const user = await User.findByPk(req.user.id);
+    if (!user) return res.status(404).json({ error: 'User not found' });
+
+    res.json({
+      preferences: user.data_sharing_preferences || {
+        analytics: false,
+        marketing: false,
+        research: false,
+        third_party: false,
+        email_notifications: true
+      },
+      consent_date: user.privacy_consent_date,
+      consent_version: user.privacy_consent_version
+    });
+  } catch (err) {
+    console.error('Get privacy settings error:', err);
+    res.status(500).json({ error: 'Failed to fetch privacy settings' });
+  }
+});
+
+router.put('/privacy-settings', authMiddleware, async (req, res) => {
+  try {
+    const { preferences } = req.body;
+    
+    await User.update({
+      data_sharing_preferences: preferences
+    }, {
+      where: { id: req.user.id }
+    });
+
+    res.json({ message: 'Privacy settings updated successfully' });
+  } catch (err) {
+    console.error('Update privacy settings error:', err);
+    res.status(500).json({ error: 'Failed to update privacy settings' });
+  }
+});
+
+// ─── Delete Account ──────────────────────────────────────────────────────────
+router.delete('/delete-account', authMiddleware, async (req, res) => {
+  try {
+    // Delete all user data
+    const userId = req.user.id;
+    
+    // Delete related data first (due to foreign key constraints)
+    await Promise.all([
+      db.HealthProfile.destroy({ where: { user_id: userId } }),
+      db.FitnessAssessment.destroy({ where: { user_id: userId } }),
+      db.ActivityLog.destroy({ where: { user_id: userId } }),
+      db.WeightHistory.destroy({ where: { user_id: userId } }),
+      db.WellnessScoreHistory.destroy({ where: { user_id: userId } }),
+      db.AIInsight && db.AIInsight.destroy({ where: { user_id: userId } })
+    ]);
+    
+    // Finally delete the user
+    await User.destroy({ where: { id: userId } });
+    
+    res.json({ message: 'Account deleted successfully' });
+  } catch (err) {
+    console.error('Delete account error:', err);
+    res.status(500).json({ error: 'Failed to delete account' });
   }
 });
 

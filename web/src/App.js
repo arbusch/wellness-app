@@ -1,6 +1,8 @@
+// web/src/App.js
 import { BrowserRouter as Router, Routes, Route } from "react-router-dom";
-import Dashboard from "./pages/Dashboard";
-import AIInsights from "./pages/AIInsights";
+import EnhancedDashboard from "./pages/EnhancedDashboard";
+import EnhancedAIInsights from "./pages/EnhancedAIInsights";
+import EnhancedHealthSummary from "./pages/EnhancedHealthSummary";
 import Verify2FA from "./pages/Verify2FA";
 import Register from "./pages/Register";
 import Login from "./pages/Login";
@@ -10,28 +12,50 @@ import VerifiedSuccess from './pages/VerifiedSuccess';
 import VerifiedFailed from './pages/VerifiedFailed';
 import ForgotPassword from './pages/ForgotPassword';
 import ResetPassword from './pages/ResetPassword';
-import HealthSummary from './pages/HealthSummary';
 import SetupWizard from './pages/SetupWizard';
-
+import PrivacyConsent from './pages/PrivacyConsent';
+import PrivacySettings from './pages/PrivacySettings';
+import RateLimitTest from './pages/RateLimitTest';
+import OAuthCallback from './pages/OAuthCallback';
+import { LogWeight, LogActivity } from './pages/LogForms';
 
 function App() {
   return (
     <Router>
       <Routes>
-        <Route path="/dashboard" element={<Dashboard />} />
-        <Route path="/insights" element={<AIInsights />} />
+        {/* Main app pages */}
+        <Route path="/dashboard" element={<EnhancedDashboard />} />
+        <Route path="/insights" element={<EnhancedAIInsights />} />
+        <Route path="/summary" element={<EnhancedHealthSummary />} />
+        
+        {/* Authentication routes */}
         <Route path="/verify-2fa" element={<Verify2FA />} />
         <Route path="/register" element={<Register />} />
         <Route path="/login" element={<Login />} />
         <Route path="/enable-2fa" element={<Enable2FA />} />
         <Route path="/profile" element={<Profile />} />
         <Route path="/" element={<Login />} />
+        
+        {/* Privacy routes */}
+        <Route path="/privacy-consent" element={<PrivacyConsent />} />
+        <Route path="/privacy-settings" element={<PrivacySettings />} />
+        
+        {/* OAuth callback */}
+        <Route path="/oauth/callback" element={<OAuthCallback />} />
+        
+        {/* Verification routes */}
         <Route path="/verified-success" element={<VerifiedSuccess />} />
         <Route path="/verified-failed" element={<VerifiedFailed />} />
         <Route path="/forgot-password" element={<ForgotPassword />} />
         <Route path="/reset-password" element={<ResetPassword />} />
-        <Route path="/summary" element={<HealthSummary />} />
+        
+        {/* Setup and logging */}
         <Route path="/setup" element={<SetupWizard />} />
+        <Route path="/weights" element={<LogWeight />} />
+        <Route path="/activities" element={<LogActivity />} />
+        
+        {/* Testing */}
+        <Route path="/rate-limit-test" element={<RateLimitTest />} />
       </Routes>
     </Router>
   );

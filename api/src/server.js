@@ -1,7 +1,10 @@
+// api/src/server.js
 require('dotenv').config();
 const cors = require('cors');
 const express = require('express');
 const { Pool } = require('pg');
+const rateLimit = require('express-rate-limit'); // Add rate limiting
+const passport = require('../config/passport');
 const authRouter = require('./routes/auth');
 const healthProfileRouter = require('./routes/healthProfile');
 const authMiddleware = require('./middleware/auth');
@@ -12,11 +15,51 @@ const healthCalculatorsRouter = require('./routes/healthCalculators');
 const aiRoutes = require('./routes/ai');
 const summaryRouter = require('./routes/summary');
 const setupRouter = require('./routes/setup');
-
+const exportRouter = require('./routes/export');
 
 const app = express();
 app.use(express.json());
-app.use(cors());
+app.use(cors({
+  origin: process.env.FRONTEND_BASE_URL || 'http://localhost:3000',
+  credentials: true
+}));
+
+// Initialize passport
+app.use(passport.initialize());
+
+// ─── Rate Limiting ──────────────────────────────────────────────────────────────
+// General rate limit: 60 requests per minute per IP
+const generalLimiter = rateLimit({
+  windowMs: 1 * 60 * 1000, // 1 minute
+  max: 60,
+  message: 'Too many requests from this IP, please try again later.',
+  standardHeaders: true,
+  legacyHeaders: false,
+});
+
+// Strict rate limit for AI endpoints: 10 requests per minute
+const aiLimiter = rateLimit({
+  windowMs: 1 * 60 * 1000, // 1 minute
+  max: 10,
+  message: 'AI rate limit exceeded. Please wait before making more requests.',
+  standardHeaders: true,
+  legacyHeaders: false,
+  keyGenerator: (req) => {
+    // Use user ID if authenticated, otherwise use IP
+    return req.user?.id || req.ip;
+  }
+});
+
+// Auth rate limit: 5 attempts per 15 minutes
+const authLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000, // 15 minutes
+  max: 5,
+  message: 'Too many authentication attempts. Please try again later.',
+  skipSuccessfulRequests: true,
+});
+
+// Apply general rate limit to all routes
+app.use(generalLimiter);
 
 // ─── Database Health Check ──────────────────────────────────────────────────────
 const pool = new Pool({
@@ -37,28 +80,28 @@ app.get('/health', async (req, res) => {
   }
 });
 
-// ─── Authentication Routes ──────────────────────────────────────────────────────
+// ─── Authentication Routes (with auth rate limit) ─────────────────────────────
+app.use('/auth/login', authLimiter);
+app.use('/auth/register', authLimiter);
 app.use('/auth', authRouter);
 
 // ─── Health Profile CRUD ───────────────────────────────────────────────────────
 app.use('/health-profile', healthProfileRouter);
 
-
 // ─── Weight History Routes ──────────────────────────────────────────────────────
 app.use('/weights', weightHistoryRouter);
 
 // ─── Activity Log Routes ───────────────────────────────────────────────────────
-
 app.use('/activities', activityLogRouter);
 
 // ─── Wellness Score History Routes ──────────────────────────────────────────────
-
 app.use('/wellness-scores', wellnessScoreRouter);
 
 // ─── Health Calculators Routes ─────────────────────────────────────────────────
 app.use('/health-calculators', healthCalculatorsRouter);
 
-// ─── AI Insight Generation ─────────────────────────────────────────────────────
+// ─── AI Insight Generation (with AI rate limit) ────────────────────────────────
+app.use('/ai/insight', aiLimiter);
 app.use('/ai', aiRoutes);
 
 // ─── Health Summary ──────────────────────────────────────────────────────
@@ -67,15 +110,23 @@ app.use('/summary', summaryRouter);
 // ─── Setup Routes ──────────────────────────────────────────────────────────────
 app.use('/setup', setupRouter);
 
+// ─── Data Export ───────────────────────────────────────────────────────────────
+app.use('/export', exportRouter);
 
 // ─── Protected Example Route ───────────────────────────────────────────────────
 app.get('/profile', authMiddleware, async (req, res) => {
-  // Example: fetch full HealthProfile for the logged-in user
-  // const profile = await HealthProfile.findOne({ where: { user_id: req.user.id } });
   res.json({
     message: `Welcome, ${req.user.email}!`,
     userId: req.user.id
-    // profile
+  });
+});
+
+// ─── Error Handler ──────────────────────────────────────────────────────────────
+app.use((err, req, res, next) => {
+  console.error('Server error:', err);
+  res.status(500).json({ 
+    error: 'Internal server error',
+    message: process.env.NODE_ENV === 'development' ? err.message : undefined
   });
 });
 
@@ -83,4 +134,5 @@ app.get('/profile', authMiddleware, async (req, res) => {
 const PORT = process.env.PORT || 4000;
 app.listen(PORT, () => {
   console.log(`API running on http://localhost:${PORT}`);
+  console.log(`Environment: ${process.env.NODE_ENV || 'development'}`);
 });

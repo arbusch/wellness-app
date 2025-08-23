@@ -1,11 +1,12 @@
+// web/src/utils/axiosInstance.js
 import axios from "axios";
 
 const axiosInstance = axios.create({
   baseURL: "/",
-  withCredentials: true, // so refresh token cookie is sent (if you switch to cookies later)
+  withCredentials: true,
 });
 
-// Token helpers (kept as you had them)
+// Token helpers
 function getAccessToken() {
   return localStorage.getItem("token");
 }
@@ -21,12 +22,46 @@ function setRefreshToken(t) {
   else localStorage.removeItem("refreshToken");
 }
 
+// Rate limit state management
+const rateLimitState = {
+  endpoints: new Map(), // Track rate limit state per endpoint
+  isLimited: (url) => {
+    const state = rateLimitState.endpoints.get(url);
+    if (!state) return false;
+    return state.resetTime > Date.now();
+  },
+  setLimit: (url, resetTime) => {
+    rateLimitState.endpoints.set(url, { resetTime, hitAt: Date.now() });
+  },
+  clearLimit: (url) => {
+    rateLimitState.endpoints.delete(url);
+  },
+  getRemainingTime: (url) => {
+    const state = rateLimitState.endpoints.get(url);
+    if (!state) return 0;
+    const remaining = Math.max(0, state.resetTime - Date.now());
+    return Math.ceil(remaining / 1000); // Return seconds
+  }
+};
+
 // Attach Authorization on requests
 axiosInstance.interceptors.request.use((config) => {
   const token = getAccessToken();
   if (token) {
     config.headers.Authorization = `Bearer ${token}`;
   }
+  
+  // Check if endpoint is rate limited
+  const endpoint = config.url;
+  if (rateLimitState.isLimited(endpoint)) {
+    const remaining = rateLimitState.getRemainingTime(endpoint);
+    const error = new Error(`Rate limited. Please wait ${remaining} seconds.`);
+    error.isRateLimited = true;
+    error.endpoint = endpoint;
+    error.retryAfter = remaining;
+    return Promise.reject(error);
+  }
+  
   return config;
 });
 
@@ -44,72 +79,124 @@ function onRefreshed(newToken) {
 }
 
 async function performRefresh() {
-  // Keep your current refresh contract: POST /auth/refresh with { refreshToken }
   const rt = getRefreshToken();
   if (!rt) throw new Error("No refresh token");
   const res = await axios.post("/auth/refresh", { refreshToken: rt }, { withCredentials: true });
   const newAccessToken = res?.data?.accessToken;
-  const newRefreshToken = res?.data?.refreshToken; // if your backend returns a new one; optional
+  const newRefreshToken = res?.data?.refreshToken;
   if (!newAccessToken) throw new Error("Refresh did not return accessToken");
   setAccessToken(newAccessToken);
   if (newRefreshToken) setRefreshToken(newRefreshToken);
   return newAccessToken;
 }
 
-// 401 handler with queueing
+// Response interceptor for 401 and 429 handling
 axiosInstance.interceptors.response.use(
-  (res) => res,
+  (res) => {
+    // Clear rate limit if request succeeded
+    if (res.config?.url) {
+      rateLimitState.clearLimit(res.config.url);
+    }
+    return res;
+  },
   async (err) => {
     const original = err?.config;
     const status = err?.response?.status;
 
-    if (status !== 401 || original?._retry) {
-      return Promise.reject(err);
-    }
-    if (original?.url?.includes("/auth/refresh")) {
-      // Don't retry refresh itself
-      return Promise.reject(err);
-    }
-
-    original._retry = true;
-
-    // If not already refreshing, start it
-    if (!isRefreshing) {
-      isRefreshing = true;
-      refreshPromise = performRefresh()
-        .then((token) => {
-          onRefreshed(token);
-          return token;
-        })
-        .catch((e) => {
-          // Clear tokens and redirect to login
-          setAccessToken(null);
-          setRefreshToken(null);
-          window.location.href = "/login";
-          throw e;
-        })
-        .finally(() => {
-          isRefreshing = false;
-          refreshPromise = null;
-        });
+    // Handle rate limiting (429)
+    if (status === 429) {
+      const errorData = err.response.data;
+      const resetTime = errorData.retryAfter ? new Date(errorData.retryAfter).getTime() : Date.now() + 60000;
+      
+      // Store rate limit info
+      if (original?.url) {
+        rateLimitState.setLimit(original.url, resetTime);
+      }
+      
+      // Enhanced error object for UI
+      const rateLimitError = new Error(errorData.error || 'Rate limit exceeded');
+      rateLimitError.isRateLimited = true;
+      rateLimitError.response = err.response;
+      rateLimitError.retryAfter = resetTime;
+      rateLimitError.endpoint = original?.url;
+      
+      // Dispatch custom event for global handling
+      window.dispatchEvent(new CustomEvent('rateLimitExceeded', {
+        detail: {
+          endpoint: original?.url,
+          retryAfter: resetTime,
+          message: errorData.error
+        }
+      }));
+      
+      return Promise.reject(rateLimitError);
     }
 
-    // Queue this request until refresh completes
-    const newToken = await new Promise((resolve, reject) => {
-      subscribeTokenRefresh((token) => resolve(token));
-    });
+    // Handle authentication (401)
+    if (status === 401 && !original?._retry) {
+      if (original?.url?.includes("/auth/refresh")) {
+        return Promise.reject(err);
+      }
 
-    // Update the Authorization header and retry
-    original.headers = original.headers || {};
-    original.headers.Authorization = `Bearer ${newToken}`;
-    return axiosInstance(original);
+      original._retry = true;
+
+      if (!isRefreshing) {
+        isRefreshing = true;
+        refreshPromise = performRefresh()
+          .then((token) => {
+            onRefreshed(token);
+            return token;
+          })
+          .catch((e) => {
+            setAccessToken(null);
+            setRefreshToken(null);
+            window.location.href = "/login";
+            throw e;
+          })
+          .finally(() => {
+            isRefreshing = false;
+            refreshPromise = null;
+          });
+      }
+
+      const newToken = await new Promise((resolve) => {
+        subscribeTokenRefresh((token) => resolve(token));
+      });
+
+      original.headers = original.headers || {};
+      original.headers.Authorization = `Bearer ${newToken}`;
+      return axiosInstance(original);
+    }
+
+    return Promise.reject(err);
   }
 );
 
+// Helper functions
 export function logout() {
   setAccessToken(null);
   setRefreshToken(null);
+  rateLimitState.endpoints.clear();
   window.location.href = "/login";
+}
+
+export function isEndpointRateLimited(endpoint) {
+  return rateLimitState.isLimited(endpoint);
+}
+
+export function getRateLimitRemaining(endpoint) {
+  return rateLimitState.getRemainingTime(endpoint);
+}
+
+export function clearRateLimits() {
+  rateLimitState.endpoints.clear();
+}
+
+// Global rate limit event listener setup
+export function setupRateLimitListener(callback) {
+  const handler = (event) => callback(event.detail);
+  window.addEventListener('rateLimitExceeded', handler);
+  return () => window.removeEventListener('rateLimitExceeded', handler);
 }
 
 export default axiosInstance;
