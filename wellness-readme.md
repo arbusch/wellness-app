@@ -112,7 +112,7 @@ This wellness platform is a full-stack application designed to help users track 
 ### 1. Clone the Repository
 ```bash
 git clone <repository-url>
-cd wellness-platform
+cd wellness-app
 ```
 
 ### 2. Install Dependencies
