@@ -11,8 +11,18 @@ passport.use(new GoogleStrategy({
   callbackURL: process.env.GOOGLE_CALLBACK_URL || '/auth/google/callback'
 }, async (accessToken, refreshToken, profile, done) => {
   try {
-    console.log('Google profile:', profile.id, profile.emails[0].value);
+    console.log('Google OAuth profile received:', {
+      id: profile.id,
+      email: profile.emails?.[0]?.value,
+      displayName: profile.displayName
+    });
     
+    const email = profile.emails?.[0]?.value;
+    if (!email) {
+      console.error('No email found in Google profile');
+      return done(new Error('No email found in Google profile'), null);
+    }
+
     // Check if user exists with this Google ID
     let user = await User.findOne({ 
       where: { oauth_id: profile.id, oauth_provider: 'google' }
@@ -20,10 +30,11 @@ passport.use(new GoogleStrategy({
 
     if (!user) {
       // Check if email already exists
-      user = await User.findOne({ where: { email: profile.emails[0].value } });
+      user = await User.findOne({ where: { email } });
       
       if (user) {
         // Update existing user with OAuth info
+        console.log('Updating existing user with Google OAuth:', email);
         await user.update({
           oauth_provider: 'google',
           oauth_id: profile.id,
@@ -31,19 +42,30 @@ passport.use(new GoogleStrategy({
         });
       } else {
         // Create new user
+        console.log('Creating new user with Google OAuth:', email);
         user = await User.create({
-          email: profile.emails[0].value,
+          email,
           oauth_provider: 'google',
           oauth_id: profile.id,
           email_verified: true,
-          setup_complete: false
+          setup_complete: false,
+          privacy_consent_given: false,
+          privacy_consent_version: null,
+          data_sharing_preferences: {
+            analytics: false,
+            marketing: false,
+            research: false,
+            third_party: false,
+            email_notifications: true
+          }
         });
       }
     }
 
+    console.log('Google OAuth successful, user ID:', user.id);
     return done(null, user);
   } catch (error) {
-    console.error('Google OAuth error:', error);
+    console.error('Google OAuth strategy error:', error);
     return done(error, null);
   }
 }));
@@ -55,37 +77,54 @@ passport.use(new GitHubStrategy({
   callbackURL: process.env.GITHUB_CALLBACK_URL || '/auth/github/callback'
 }, async (accessToken, refreshToken, profile, done) => {
   try {
-    console.log('GitHub profile:', profile.id, profile.username);
+    console.log('GitHub OAuth profile received:', {
+      id: profile.id,
+      username: profile.username,
+      emails: profile.emails
+    });
+    
+    // GitHub may not always provide email
+    const email = profile.emails?.[0]?.value || `${profile.username}@github.local`;
     
     let user = await User.findOne({ 
       where: { oauth_id: String(profile.id), oauth_provider: 'github' }
     });
 
     if (!user) {
-      const email = profile.emails && profile.emails[0] ? profile.emails[0].value : `${profile.username}@github.local`;
-      
       user = await User.findOne({ where: { email } });
       
       if (user) {
+        console.log('Updating existing user with GitHub OAuth:', email);
         await user.update({
           oauth_provider: 'github',
           oauth_id: String(profile.id),
           email_verified: true
         });
       } else {
+        console.log('Creating new user with GitHub OAuth:', email);
         user = await User.create({
           email,
           oauth_provider: 'github',
           oauth_id: String(profile.id),
           email_verified: true,
-          setup_complete: false
+          setup_complete: false,
+          privacy_consent_given: false,
+          privacy_consent_version: null,
+          data_sharing_preferences: {
+            analytics: false,
+            marketing: false,
+            research: false,
+            third_party: false,
+            email_notifications: true
+          }
         });
       }
     }
 
+    console.log('GitHub OAuth successful, user ID:', user.id);
     return done(null, user);
   } catch (error) {
-    console.error('GitHub OAuth error:', error);
+    console.error('GitHub OAuth strategy error:', error);
     return done(error, null);
   }
 }));

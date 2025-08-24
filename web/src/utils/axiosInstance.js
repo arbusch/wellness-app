@@ -80,14 +80,32 @@ function onRefreshed(newToken) {
 
 async function performRefresh() {
   const rt = getRefreshToken();
-  if (!rt) throw new Error("No refresh token");
-  const res = await axios.post("/auth/refresh", { refreshToken: rt }, { withCredentials: true });
-  const newAccessToken = res?.data?.accessToken;
-  const newRefreshToken = res?.data?.refreshToken;
-  if (!newAccessToken) throw new Error("Refresh did not return accessToken");
-  setAccessToken(newAccessToken);
-  if (newRefreshToken) setRefreshToken(newRefreshToken);
-  return newAccessToken;
+  if (!rt) {
+    console.log('No refresh token available, redirecting to login');
+    window.location.href = "/login";
+    throw new Error("No refresh token");
+  }
+  
+  try {
+    const res = await axios.post("/auth/refresh", { refreshToken: rt }, { withCredentials: true });
+    const newAccessToken = res?.data?.accessToken;
+    const newRefreshToken = res?.data?.refreshToken;
+    
+    if (!newAccessToken) {
+      throw new Error("Refresh did not return accessToken");
+    }
+    
+    setAccessToken(newAccessToken);
+    if (newRefreshToken) setRefreshToken(newRefreshToken);
+    
+    return newAccessToken;
+  } catch (error) {
+    console.error('Token refresh failed:', error);
+    setAccessToken(null);
+    setRefreshToken(null);
+    window.location.href = "/login";
+    throw error;
+  }
 }
 
 // Response interceptor for 401 and 429 handling
@@ -134,7 +152,19 @@ axiosInstance.interceptors.response.use(
 
     // Handle authentication (401)
     if (status === 401 && !original?._retry) {
+      // Don't try to refresh on refresh endpoint itself
       if (original?.url?.includes("/auth/refresh")) {
+        setAccessToken(null);
+        setRefreshToken(null);
+        window.location.href = "/login";
+        return Promise.reject(err);
+      }
+
+      // Don't retry if we don't have a refresh token
+      const rt = getRefreshToken();
+      if (!rt) {
+        console.log('No refresh token, redirecting to login');
+        window.location.href = "/login";
         return Promise.reject(err);
       }
 
@@ -159,13 +189,13 @@ axiosInstance.interceptors.response.use(
           });
       }
 
-      const newToken = await new Promise((resolve) => {
-        subscribeTokenRefresh((token) => resolve(token));
+      return new Promise((resolve) => {
+        subscribeTokenRefresh((token) => {
+          original.headers = original.headers || {};
+          original.headers.Authorization = `Bearer ${token}`;
+          resolve(axiosInstance(original));
+        });
       });
-
-      original.headers = original.headers || {};
-      original.headers.Authorization = `Bearer ${newToken}`;
-      return axiosInstance(original);
     }
 
     return Promise.reject(err);

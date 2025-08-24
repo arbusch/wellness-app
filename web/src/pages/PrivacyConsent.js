@@ -1,12 +1,28 @@
 // web/src/pages/PrivacyConsent.js
-import { useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useState, useEffect } from "react";
+import { useNavigate, useLocation } from "react-router-dom";
 import api from "../utils/axiosInstance";
 
 export default function PrivacyConsent() {
   const navigate = useNavigate();
+  const location = useLocation();
   const [accepted, setAccepted] = useState(false);
   const [error, setError] = useState("");
+
+  useEffect(() => {
+    // Handle OAuth callback tokens if present
+    const params = new URLSearchParams(location.search);
+    const token = params.get('token');
+    const refresh = params.get('refresh');
+    
+    if (token && refresh) {
+      console.log('Processing OAuth tokens in privacy consent...');
+      localStorage.setItem('token', decodeURIComponent(token));
+      localStorage.setItem('refreshToken', decodeURIComponent(refresh));
+      // Clean URL after storing tokens
+      window.history.replaceState({}, document.title, '/privacy-consent');
+    }
+  }, [location]);
 
   const handleAccept = async () => {
     if (!accepted) {
@@ -19,7 +35,14 @@ export default function PrivacyConsent() {
         consent: true,
         version: "1.0"
       });
-      navigate("/dashboard");
+      
+      // Check if user needs setup
+      const userRes = await api.get("/auth/user/me");
+      if (userRes.data.setupComplete) {
+        navigate("/dashboard");
+      } else {
+        navigate("/setup");
+      }
     } catch (err) {
       setError(err.response?.data?.error || "Failed to save consent");
     }

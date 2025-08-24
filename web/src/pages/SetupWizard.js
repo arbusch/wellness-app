@@ -1,6 +1,6 @@
 // web/src/pages/SetupWizard.js
 import React, { useState, useEffect } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useLocation } from "react-router-dom";
 import api from "../utils/axiosInstance";
 
 const TOTAL_STEPS = 5;
@@ -84,11 +84,13 @@ function DetailedSetupCard({ onSelect }) {
 
 export default function SetupWizard() {
   const navigate = useNavigate();
+  const location = useLocation();
   const [setupMode, setSetupMode] = useState(null); // 'quick' or 'detailed'
   const [step, setStep] = useState(0);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [errors, setErrors] = useState({});
+  const [tokensProcessed, setTokensProcessed] = useState(false);
   
   const [form, setForm] = useState({
     // Basic info (Step 1)
@@ -118,11 +120,33 @@ export default function SetupWizard() {
   });
 
   useEffect(() => {
-    fetchExistingProfile();
-  }, []);
+    // Handle OAuth callback tokens FIRST
+    const params = new URLSearchParams(location.search);
+    const token = params.get('token');
+    const refresh = params.get('refresh');
+    
+    if (token && refresh && !tokensProcessed) {
+      console.log('Processing OAuth tokens...');
+      localStorage.setItem('token', decodeURIComponent(token));
+      localStorage.setItem('refreshToken', decodeURIComponent(refresh));
+      setTokensProcessed(true);
+      
+      // Clean URL after storing tokens
+      window.history.replaceState({}, document.title, '/setup');
+      
+      // Now fetch profile with the new tokens
+      setTimeout(() => {
+        fetchExistingProfile();
+      }, 100);
+    } else if (!token && !refresh) {
+      // No OAuth tokens, normal flow
+      fetchExistingProfile();
+    }
+  }, [location, tokensProcessed]);
 
   const fetchExistingProfile = async () => {
     try {
+      setLoading(true);
       const res = await api.get("/setup");
       const { profile, setupComplete } = res.data;
 
@@ -155,6 +179,13 @@ export default function SetupWizard() {
       }
     } catch (err) {
       console.error("Failed to fetch profile:", err);
+      if (err.response?.status === 401) {
+        // If unauthorized, check if we have tokens
+        const token = localStorage.getItem('token');
+        if (!token) {
+          navigate('/login');
+        }
+      }
     } finally {
       setLoading(false);
     }

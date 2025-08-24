@@ -12,20 +12,18 @@ export default function Login() {
   const [resent, setResent] = useState("");
 
   useEffect(() => {
-    // Handle OAuth callback tokens
+    // Handle OAuth callback error
     const params = new URLSearchParams(location.search);
-    const token = params.get('token');
-    const refresh = params.get('refresh');
     const oauthError = params.get('error');
 
-    if (oauthError) {
+    if (oauthError === 'oauth_failed') {
       setError('OAuth login failed. Please try again.');
-    } else if (token && refresh) {
-      localStorage.setItem("token", token);
-      localStorage.setItem("refreshToken", refresh);
-      navigate("/dashboard");
+    } else if (oauthError === 'no_user') {
+      setError('OAuth authentication failed. No user data received.');
+    } else if (oauthError === 'no_token') {
+      setError('OAuth authentication failed. No token received.');
     }
-  }, [location, navigate]);
+  }, [location]);
 
   const handleChange = (e) => {
     setForm({ ...form, [e.target.name]: e.target.value });
@@ -67,11 +65,13 @@ export default function Login() {
       localStorage.setItem("token", data.accessToken);
       if (data.refreshToken) localStorage.setItem("refreshToken", data.refreshToken);
 
-      // Redirect based on setup_complete
-      if (data.user?.setupComplete) {
-        navigate("/dashboard");
-      } else {
+      // Check privacy consent
+      if (!data.user?.privacyConsentGiven) {
+        navigate("/privacy-consent");
+      } else if (!data.user?.setupComplete) {
         navigate("/setup");
+      } else {
+        navigate("/dashboard");
       }
     } catch (err) {
       console.error("Login error:", err);
@@ -84,7 +84,7 @@ export default function Login() {
     setResent("");
 
     try {
-      const res = await api.post("/auth/resend-verification", { email: form.email });
+      await api.post("/auth/resend-verification", { email: form.email });
       setResent("Verification email resent! Check your inbox.");
     } catch (err) {
       setError(err.response?.data?.error || err.message || "Failed to resend");
@@ -92,7 +92,9 @@ export default function Login() {
   };
 
   const handleOAuthLogin = (provider) => {
-    window.location.href = `http://localhost:4000/auth/${provider}`;
+    // Use relative URL or environment variable
+    const API_URL = process.env.REACT_APP_API_URL || 'http://localhost:4000';
+    window.location.href = `${API_URL}/auth/${provider}`;
   };
 
   return (
@@ -113,6 +115,7 @@ export default function Login() {
           placeholder="Email"
           value={form.email}
           onChange={handleChange}
+          required
         />
         <input
           className="border p-2 w-full mb-4"
@@ -121,6 +124,7 @@ export default function Login() {
           placeholder="Password"
           value={form.password}
           onChange={handleChange}
+          required
         />
 
         <Link
