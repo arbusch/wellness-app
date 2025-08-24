@@ -16,7 +16,6 @@ A comprehensive wellness platform that combines health tracking, AI-powered insi
 - [Additional Features](#additional-features)
 - [Testing](#testing)
 - [Troubleshooting](#troubleshooting)
-- [License](#license)
 
 ## 🎯 Project Overview
 
@@ -455,19 +454,6 @@ npm run dev
 tail -f /var/log/postgresql/*.log
 ```
 
-## 📝 License
-
-This project is part of a wellness platform development exercise. Feel free to use and modify for educational purposes.
-
-## 🤝 Contributing
-
-This is a demonstration project, but improvements are welcome:
-1. Fork the repository
-2. Create a feature branch
-3. Commit your changes
-4. Push to the branch
-5. Open a Pull Request
-
 ## 📧 Support
 
 For questions or issues:
@@ -477,5 +463,3 @@ For questions or issues:
 - Create an issue in the repository
 
 ---
-
-Built with ❤️ for health and wellness
