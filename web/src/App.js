@@ -1,8 +1,9 @@
-// web/src/App.js
+// web/src/App.js - Updated version with meal planning
 import { BrowserRouter as Router, Routes, Route } from "react-router-dom";
 import EnhancedDashboard from "./pages/EnhancedDashboard";
 import EnhancedAIInsights from "./pages/EnhancedAIInsights";
 import EnhancedHealthSummary from "./pages/EnhancedHealthSummary";
+import MealPlanning from "./pages/MealPlanning";
 import Verify2FA from "./pages/Verify2FA";
 import Register from "./pages/Register";
 import Login from "./pages/Login";
@@ -27,6 +28,7 @@ function App() {
         <Route path="/dashboard" element={<EnhancedDashboard />} />
         <Route path="/insights" element={<EnhancedAIInsights />} />
         <Route path="/summary" element={<EnhancedHealthSummary />} />
+        <Route path="/meal-planning" element={<MealPlanning />} />
         
         {/* Authentication routes */}
         <Route path="/verify-2fa" element={<Verify2FA />} />

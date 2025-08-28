@@ -1,158 +1,180 @@
-// web/src/pages/EnhancedDashboard.js
+// ~/wellness-app/client/src/components/EnhancedDashboard.js
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
+import axios from 'axios';
 import {
-  LineChart, Line, AreaChart, Area, BarChart, Bar,
-  XAxis, YAxis, CartesianGrid, Tooltip, Legend,
-  ResponsiveContainer, ReferenceLine, PieChart, Pie, Cell
+  LineChart,
+  Line,
+  XAxis,
+  YAxis,
+  CartesianGrid,
+  Tooltip,
+  Legend,
+  ResponsiveContainer,
+  PieChart,
+  Pie,
+  Cell,
+  RadarChart,
+  PolarGrid,
+  PolarAngleAxis,
+  PolarRadiusAxis,
+  Radar,
+  BarChart,
+  Bar
 } from 'recharts';
-import api from '../utils/axiosInstance';
 
-// Color palette
+// Create axios instance with proper base URL - PORT 4000!
+const api = axios.create({
+  baseURL: process.env.APP_BASE_URL || 'http://localhost:4000',  // FIXED: Port 4000
+  headers: {
+    'Content-Type': 'application/json'
+  }
+});
+
+// Add token to requests
+api.interceptors.request.use(
+  config => {
+    const token = localStorage.getItem('token');
+    if (token) {
+      config.headers.Authorization = `Bearer ${token}`;
+    }
+    return config;
+  },
+  error => Promise.reject(error)
+);
+
+// Handle response errors
+api.interceptors.response.use(
+  response => response,
+  error => {
+    if (error.response?.status === 401) {
+      localStorage.removeItem('token');
+      window.location.href = '/login';
+    }
+    return Promise.reject(error);
+  }
+);
+
 const COLORS = {
-  primary: '#6366f1',
-  secondary: '#8b5cf6',
-  success: '#10b981',
-  warning: '#f59e0b',
-  danger: '#ef4444',
-  info: '#3b82f6',
-  chart: ['#6366f1', '#8b5cf6', '#ec4899', '#14b8a6', '#f59e0b']
+  primary: '#3B82F6',
+  secondary: '#10B981',
+  tertiary: '#F59E0B',
+  danger: '#EF4444',
+  info: '#6366F1',
+  muted: '#9CA3AF'
 };
 
-// Metric Card Component
-function MetricCard({ title, value, subtitle, trend, icon, color = 'primary' }) {
-  const trendColor = trend > 0 ? 'text-green-600' : trend < 0 ? 'text-red-600' : 'text-gray-500';
-  const bgColor = `bg-${color}-50`;
-  const iconColor = `text-${color}-600`;
-  
+const MetricCard = ({ title, value, subtitle, trend, icon, color = 'primary' }) => {
+  const colorMap = {
+    primary: 'bg-blue-50 text-blue-600',
+    secondary: 'bg-green-50 text-green-600',
+    info: 'bg-purple-50 text-purple-600',
+    warning: 'bg-yellow-50 text-yellow-600',
+    danger: 'bg-red-50 text-red-600'
+  };
+
   return (
-    <div className="bg-white rounded-xl shadow-sm p-6 hover:shadow-md transition-shadow">
-      <div className="flex items-start justify-between">
-        <div>
+    <div className="bg-white rounded-lg shadow p-6">
+      <div className="flex items-center justify-between">
+        <div className="flex-1">
           <p className="text-sm font-medium text-gray-600">{title}</p>
-          <p className="text-2xl font-bold text-gray-900 mt-2">{value}</p>
-          {subtitle && (
-            <p className="text-sm text-gray-500 mt-1">{subtitle}</p>
-          )}
-          {trend !== undefined && (
-            <div className={`flex items-center mt-2 ${trendColor}`}>
-              <span className="text-sm font-medium">
-                {trend > 0 ? '↑' : trend < 0 ? '↓' : '→'} {Math.abs(trend)}%
-              </span>
+          <p className="text-2xl font-bold text-gray-900 mt-1">{value}</p>
+          {subtitle && <p className="text-xs text-gray-500 mt-1">{subtitle}</p>}
+          {trend !== undefined && trend !== null && (
+            <div className={`text-sm mt-2 ${trend >= 0 ? 'text-green-600' : 'text-red-600'}`}>
+              {trend >= 0 ? '↑' : '↓'} {Math.abs(trend)}%
             </div>
           )}
         </div>
-        {icon && (
-          <div className={`p-3 rounded-lg ${bgColor}`}>
-            <span className={`text-2xl ${iconColor}`}>{icon}</span>
-          </div>
-        )}
-      </div>
-    </div>
-  );
-}
-
-// Progress Ring Component
-function ProgressRing({ progress, size = 120, strokeWidth = 8, label }) {
-  const radius = (size - strokeWidth) / 2;
-  const circumference = radius * 2 * Math.PI;
-  const offset = circumference - (progress / 100) * circumference;
-  
-  return (
-    <div className="relative inline-flex items-center justify-center">
-      <svg width={size} height={size} className="transform -rotate-90">
-        <circle
-          cx={size / 2}
-          cy={size / 2}
-          r={radius}
-          stroke="#e5e7eb"
-          strokeWidth={strokeWidth}
-          fill="none"
-        />
-        <circle
-          cx={size / 2}
-          cy={size / 2}
-          r={radius}
-          stroke={progress >= 75 ? COLORS.success : progress >= 50 ? COLORS.warning : COLORS.danger}
-          strokeWidth={strokeWidth}
-          fill="none"
-          strokeDasharray={circumference}
-          strokeDashoffset={offset}
-          strokeLinecap="round"
-          className="transition-all duration-500"
-        />
-      </svg>
-      <div className="absolute flex flex-col items-center">
-        <span className="text-2xl font-bold">{Math.round(progress)}%</span>
-        {label && <span className="text-xs text-gray-500">{label}</span>}
-      </div>
-    </div>
-  );
-}
-
-// Milestone Component
-function MilestoneTracker({ milestones }) {
-  return (
-    <div className="space-y-3">
-      {milestones.map((milestone, idx) => (
-        <div key={idx} className="flex items-center space-x-3">
-          <div className={`w-8 h-8 rounded-full flex items-center justify-center ${
-            milestone.achieved ? 'bg-green-100 text-green-600' : 'bg-gray-100 text-gray-400'
-          }`}>
-            {milestone.achieved ? '✓' : idx + 1}
-          </div>
-          <div className="flex-1">
-            <div className="flex items-center justify-between">
-              <span className={`text-sm ${milestone.achieved ? 'text-gray-900 font-medium' : 'text-gray-500'}`}>
-                {milestone.label}
-              </span>
-              <span className="text-xs text-gray-500">{milestone.target}</span>
-            </div>
-            {milestone.progress !== undefined && (
-              <div className="mt-1 w-full bg-gray-200 rounded-full h-1.5">
-                <div 
-                  className={`h-1.5 rounded-full ${
-                    milestone.achieved ? 'bg-green-500' : 'bg-blue-500'
-                  }`}
-                  style={{ width: `${Math.min(100, milestone.progress)}%` }}
-                />
-              </div>
-            )}
-          </div>
+        <div className={`p-3 rounded-lg ${colorMap[color]}`}>
+          <span className="text-2xl">{icon}</span>
         </div>
-      ))}
+      </div>
     </div>
   );
-}
+};
 
-// Main Enhanced Dashboard Component
-export default function EnhancedDashboard() {
+const QuickActionCard = ({ title, icon, onClick, color = 'blue' }) => {
+  const colorMap = {
+    blue: 'hover:bg-blue-50 hover:border-blue-500',
+    green: 'hover:bg-green-50 hover:border-green-500',
+    purple: 'hover:bg-purple-50 hover:border-purple-500',
+    yellow: 'hover:bg-yellow-50 hover:border-yellow-500'
+  };
+
+  return (
+    <button
+      onClick={onClick}
+      className={`p-4 bg-white rounded-lg shadow hover:shadow-md transition-all border-2 border-transparent ${colorMap[color]} text-center`}
+    >
+      <span className="text-2xl">{icon}</span>
+      <p className="mt-2 text-sm font-medium text-gray-900">{title}</p>
+    </button>
+  );
+};
+
+const InsightCard = ({ insight }) => {
+  const typeIcons = {
+    'nutrition': '🥗',
+    'activity': '🏃',
+    'wellness': '💪',
+    'progress': '📈',
+    'recommendation': '💡'
+  };
+
+  return (
+    <div className="border-l-4 border-blue-600 pl-4 py-2">
+      <div className="flex items-start">
+        <span className="text-xl mr-2">{typeIcons[insight.type] || '📝'}</span>
+        <div className="flex-1">
+          <h3 className="font-medium text-gray-900">{insight.title || insight.type}</h3>
+          <p className="text-sm text-gray-600 mt-1">{insight.content}</p>
+          <p className="text-xs text-gray-400 mt-1">
+            {new Date(insight.createdAt).toLocaleDateString()}
+          </p>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+const EnhancedDashboard = () => {
   const navigate = useNavigate();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
-  const [showProfileMenu, setShowProfileMenu] = useState(false);
-  
-  // State for all data
   const [userData, setUserData] = useState(null);
   const [profile, setProfile] = useState(null);
   const [summary, setSummary] = useState(null);
   const [weightHistory, setWeightHistory] = useState([]);
   const [activityHistory, setActivityHistory] = useState([]);
   const [wellnessHistory, setWellnessHistory] = useState([]);
-  const [latestInsights, setLatestInsights] = useState([]);
   const [currentWellness, setCurrentWellness] = useState(null);
-  
-  // Calculated metrics
+  const [latestInsights, setLatestInsights] = useState([]);
   const [bmi, setBmi] = useState(null);
   const [bmiCategory, setBmiCategory] = useState('');
   const [milestones, setMilestones] = useState([]);
+  const [showProfileMenu, setShowProfileMenu] = useState(false);
+  const [selectedTimeRange, setSelectedTimeRange] = useState('30d');
+  const [nutritionData, setNutritionData] = useState(null);
 
   useEffect(() => {
-    checkAuthAndConsent();
+    checkAuthAndFetchData();
   }, []);
 
-  const checkAuthAndConsent = async () => {
+  useEffect(() => {
+    // Handle OAuth token from URL if present
+    const urlParams = new URLSearchParams(window.location.search);
+    const token = urlParams.get('token');
+    if (token) {
+      localStorage.setItem('token', token);
+      // Clean URL
+      window.history.replaceState({}, document.title, window.location.pathname);
+    }
+  }, []);
+
+  const checkAuthAndFetchData = async () => {
     try {
+      // Check auth and setup status
       const userRes = await api.get('/auth/user/me');
       
       // Check if user has given privacy consent
@@ -178,157 +200,201 @@ export default function EnhancedDashboard() {
   const fetchAllData = async () => {
     setLoading(true);
     setError(null);
+    const today = new Date().toISOString().split('T')[0]; // YYYY-MM-DD
     
     try {
-      // Fetch all data in parallel
-      const [
-        profileRes,
-        summaryRes,
-        weightRes,
-        activityRes,
-        wellnessRes,
-        wellnessCalcRes,
-        insightsRes
-      ] = await Promise.all([
-        api.get('/health-profile').catch(() => null),
-        api.get('/summary').catch(() => null),
-        api.get('/weights').catch(() => ({ data: [] })),
-        api.get('/activities').catch(() => ({ data: [] })),
+      // Fetch all data in parallel with correct API routes
+      const requests = [
+        api.get('/health-profile'),
+        api.get('/summary'),
+        api.get('/weights'),
+        api.get('/activities'),
         api.get('/wellness-scores/history?limit=30').catch(() => ({ data: [] })),
         api.get('/wellness-scores/calc').catch(() => null),
-        api.get('/ai/insights?limit=3').catch(() => ({ data: { insights: [] } }))
-      ]);
+        api.get('/ai/insights?limit=3').catch(() => ({ data: { insights: [] } })),
+        api.get(`/meal-planning/nutrition/daily/${today}`).catch(() => ({ data: null }))
+      ];
 
-      setProfile(profileRes?.data);
-      setSummary(summaryRes?.data);
-      setWeightHistory(weightRes.data || []);
-      setActivityHistory(activityRes.data || []);
-      setWellnessHistory(wellnessRes.data || []);
-      setCurrentWellness(wellnessCalcRes?.data);
-      setLatestInsights(insightsRes.data.insights || []);
+      const [profileRes, summaryRes, weightsRes, activitiesRes, wellnessRes, insightsRes, nutritionRes] = 
+        await Promise.all(requests.map(req => req.catch(err => {
+          console.error('Request failed:', err);
+          return { data: null };
+        })));
 
-      // Calculate BMI if we have the data
-      if (profileRes?.data) {
-        const { height_cm, weight_kg } = profileRes.data;
-        if (height_cm && weight_kg) {
-          const calculatedBmi = (weight_kg / Math.pow(height_cm / 100, 2)).toFixed(1);
-          setBmi(calculatedBmi);
-          setBmiCategory(getBmiCategory(calculatedBmi));
-        }
+      if (profileRes.data) setProfile(profileRes.data);
+      if (summaryRes.data) setSummary(summaryRes.data);
+      if (weightsRes.data) setWeightHistory(weightsRes.data);
+      if (activitiesRes.data) setActivityHistory(activitiesRes.data);
+      if (wellnessRes.data) setWellnessHistory(wellnessRes.data);
+      if (insightsRes.data) setLatestInsights(Array.isArray(insightsRes.data) ? insightsRes.data : []);
+      if (nutritionRes.data) setNutritionData(nutritionRes.data);
+
+      // Calculate BMI
+      if (profileRes.data) {
+        calculateBMI(profileRes.data, weightsRes.data);
       }
 
       // Calculate milestones
-      calculateMilestones(profileRes?.data, summaryRes?.data, weightRes.data);
+      if (profileRes.data && summaryRes.data) {
+        calculateMilestones(profileRes.data, summaryRes.data);
+      }
+
+      // Get current wellness score
+      if (wellnessRes.data && wellnessRes.data.length > 0) {
+        setCurrentWellness(wellnessRes.data[0]);
+      }
 
     } catch (err) {
-      console.error('Dashboard data fetch error:', err);
+      console.error('Error fetching data:', err);
       setError('Failed to load dashboard data');
     } finally {
       setLoading(false);
     }
   };
 
-  const handleLogout = () => {
-    localStorage.removeItem('token');
-    localStorage.removeItem('refreshToken');
-    localStorage.removeItem('pendingEmail');
-    window.location.href = '/login';
-  };
+  const calculateBMI = (profileData, weightData) => {
+    if (!profileData.height_cm) return;
 
-  const getBmiCategory = (bmi) => {
-    if (bmi < 18.5) return 'Underweight';
-    if (bmi < 25) return 'Normal';
-    if (bmi < 30) return 'Overweight';
-    return 'Obese';
-  };
+    // Use most recent weight or profile weight
+    const currentWeight = weightData && weightData.length > 0 
+      ? weightData[0].weight_kg 
+      : profileData.weight_kg;
 
-  const calculateMilestones = (profile, summary, weights) => {
-    if (!profile || !summary) return;
+    if (!currentWeight) return;
 
-    const milestoneList = [];
+    const heightM = profileData.height_cm / 100;
+    const calculatedBmi = (currentWeight / (heightM * heightM)).toFixed(1);
+    setBmi(calculatedBmi);
     
-    // Weight milestones (every 5% towards goal)
-    if (profile.starting_weight_kg && profile.target_value) {
-      const totalNeeded = Math.abs(profile.starting_weight_kg - profile.target_value);
-      const currentWeight = weights[0]?.weight_kg || profile.weight_kg;
-      const achieved = Math.abs(profile.starting_weight_kg - currentWeight);
-      const progress = (achieved / totalNeeded) * 100;
+    // Determine BMI category
+    if (calculatedBmi < 18.5) setBmiCategory('Underweight');
+    else if (calculatedBmi < 25) setBmiCategory('Normal');
+    else if (calculatedBmi < 30) setBmiCategory('Overweight');
+    else setBmiCategory('Obese');
+  };
 
-      for (let i = 1; i <= 4; i++) {
-        const milestone = i * 25;
-        milestoneList.push({
-          label: `${milestone}% Weight Goal`,
-          target: `${(profile.starting_weight_kg - (totalNeeded * milestone / 100)).toFixed(1)} kg`,
-          achieved: progress >= milestone,
-          progress: (progress / milestone) * 100
+  const calculateMilestones = (profileData, summaryData) => {
+    const milestonesData = [];
+    
+    if (profileData && summaryData) {
+      // Weight goal milestone
+      if (profileData.target_value && summaryData.weight?.currentKg) {
+        const startWeight = profileData.starting_weight_kg || profileData.weight_kg;
+        const currentWeight = summaryData.weight.currentKg;
+        const targetWeight = profileData.target_value;
+        
+        const totalChange = Math.abs(startWeight - targetWeight);
+        const currentChange = Math.abs(startWeight - currentWeight);
+        const progress = totalChange > 0 ? (currentChange / totalChange) * 100 : 0;
+        
+        milestonesData.push({
+          label: 'Weight Goal',
+          target: `${targetWeight} kg`,
+          progress: Math.min(100, Math.round(progress)),
+          achieved: Math.abs(currentWeight - targetWeight) < 0.5
+        });
+      }
+
+      // Activity streak milestone
+      if (summaryData.activity?.streak) {
+        milestonesData.push({
+          label: '7-Day Activity Streak',
+          target: '7 days',
+          progress: Math.min(100, (summaryData.activity.streak / 7) * 100),
+          achieved: summaryData.activity.streak >= 7
+        });
+      }
+
+      // Wellness score milestone
+      if (summaryData.wellness?.latest?.score) {
+        milestonesData.push({
+          label: 'Wellness Score',
+          target: '80+',
+          progress: summaryData.wellness.latest.score,
+          achieved: summaryData.wellness.latest.score >= 80
+        });
+      }
+
+      // Consistency milestone
+      if (summaryData.activity?.last7d?.daysActive !== undefined) {
+        const consistency = (summaryData.activity.last7d.daysActive / 7) * 100;
+        milestonesData.push({
+          label: 'Weekly Consistency',
+          target: 'Active 5+ days',
+          progress: Math.round(consistency),
+          achieved: summaryData.activity.last7d.daysActive >= 5
         });
       }
     }
-
-    // Activity milestones
-    if (profile.activity_target_days) {
-      const weeklyActiveDays = summary?.activity?.last7d?.daysActive || 0;
-      milestoneList.push({
-        label: 'Weekly Activity Goal',
-        target: `${profile.activity_target_days} days/week`,
-        achieved: weeklyActiveDays >= profile.activity_target_days,
-        progress: (weeklyActiveDays / profile.activity_target_days) * 100
-      });
-    }
-
-    setMilestones(milestoneList);
+    
+    setMilestones(milestonesData);
   };
 
-  // Prepare chart data
+  const handleLogout = async () => {
+    try {
+      await api.post('/auth/logout');
+      localStorage.removeItem('token');
+      navigate('/login');
+    } catch (err) {
+      console.error('Logout error:', err);
+      localStorage.removeItem('token');
+      navigate('/login');
+    }
+  };
+
   const prepareWeightChartData = () => {
+    const dataPoints = selectedTimeRange === '7d' ? 7 : selectedTimeRange === '30d' ? 30 : 90;
     return weightHistory
-      .slice(0, 30)
+      .slice(0, dataPoints)
       .reverse()
       .map(entry => ({
         date: new Date(entry.date).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }),
         weight: parseFloat(entry.weight_kg),
-        goal: profile?.target_value ? parseFloat(profile.target_value) : null
-      }));
-  };
-
-  const prepareWellnessChartData = () => {
-    return wellnessHistory
-      .slice(0, 30)
-      .reverse()
-      .map(entry => ({
-        date: new Date(entry.date).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }),
-        score: entry.score,
-        target: 80 // Target wellness score
+        target: profile?.target_value ? parseFloat(profile.target_value) : null
       }));
   };
 
   const prepareActivityChartData = () => {
-    // Group activities by day for the last 7 days
-    const last7Days = [];
-    for (let i = 6; i >= 0; i--) {
-      const date = new Date();
-      date.setDate(date.getDate() - i);
-      const dateStr = date.toISOString().split('T')[0];
-      
-      const dayActivities = activityHistory.filter(a => 
-        new Date(a.date).toISOString().split('T')[0] === dateStr
-      );
-      
-      last7Days.push({
-        day: date.toLocaleDateString('en-US', { weekday: 'short' }),
-        minutes: dayActivities.reduce((sum, a) => sum + (a.duration_min || 0), 0),
-        sessions: dayActivities.length
-      });
-    }
-    return last7Days;
+    return activityHistory
+      .slice(0, 7)
+      .reverse()
+      .map(entry => ({
+        date: new Date(entry.date).toLocaleDateString('en-US', { weekday: 'short' }),
+        minutes: entry.duration_minutes,
+        calories: entry.calories_burned || 0
+      }));
+  };
+
+  const prepareWellnessRadarData = () => {
+    const latest = currentWellness || wellnessHistory[0];
+    if (!latest) return [];
+    
+    return [
+      { metric: 'Activity', value: latest.activity_score || 0, fullMark: 100 },
+      { metric: 'Nutrition', value: latest.nutrition_score || 0, fullMark: 100 },
+      { metric: 'Sleep', value: latest.sleep_score || 0, fullMark: 100 },
+      { metric: 'Progress', value: latest.weight_progress_score || 0, fullMark: 100 },
+      { metric: 'Overall', value: latest.wellnessScore || 0, fullMark: 100 }
+    ];
+  };
+
+  const prepareNutritionPieData = () => {
+    if (!nutritionData?.nutritional_summary) return [];
+    
+    const { protein, carbs, fats } = nutritionData.nutritional_summary;
+    return [
+      { name: 'Protein', value: protein || 0, color: COLORS.primary },
+      { name: 'Carbs', value: carbs || 0, color: COLORS.secondary },
+      { name: 'Fats', value: fats || 0, color: COLORS.tertiary }
+    ];
   };
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-gray-50 flex items-center justify-center">
+      <div className="flex items-center justify-center min-h-screen">
         <div className="text-center">
-          <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-indigo-600 mx-auto"></div>
-          <p className="mt-4 text-gray-600">Loading your wellness dashboard...</p>
+          <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-blue-600 mx-auto"></div>
+          <p className="mt-4 text-gray-600">Loading your wellness data...</p>
         </div>
       </div>
     );
@@ -336,75 +402,97 @@ export default function EnhancedDashboard() {
 
   if (error) {
     return (
-      <div className="min-h-screen bg-gray-50 flex items-center justify-center">
+      <div className="flex items-center justify-center min-h-screen">
         <div className="text-center">
-          <p className="text-red-600">{error}</p>
+          <p className="text-red-600 mb-4">{error}</p>
           <button
-            onClick={() => navigate('/login')}
-            className="mt-4 px-4 py-2 bg-indigo-600 text-white rounded hover:bg-indigo-700"
+            onClick={fetchAllData}
+            className="px-4 py-2 bg-blue-600 text-white rounded hover:bg-blue-700"
           >
-            Return to Login
+            Retry
           </button>
         </div>
       </div>
     );
   }
 
-  const weightChartData = prepareWeightChartData();
-  const wellnessChartData = prepareWellnessChartData();
-  const activityChartData = prepareActivityChartData();
-
   return (
     <div className="min-h-screen bg-gray-50">
       {/* Header */}
-      <header className="bg-white shadow-sm border-b">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-4">
-          <div className="flex items-center justify-between">
-            <div>
-              <h1 className="text-2xl font-bold text-gray-900">Wellness Dashboard</h1>
-              <p className="text-sm text-gray-600">
-                Welcome back, {userData?.email}
-                {userData?.oauth_provider && (
-                  <span className="ml-2 text-xs bg-gray-100 px-2 py-1 rounded">
-                    via {userData.oauth_provider}
-                  </span>
-                )}
-              </p>
+      <header className="bg-white shadow-sm border-b border-gray-200">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+          <div className="flex justify-between items-center h-16">
+            <div className="flex items-center">
+              <h1 className="text-2xl font-bold text-gray-900">
+                🏃‍♂️ Wellness Tracker
+              </h1>
             </div>
+            
             <div className="flex items-center space-x-4">
               <button
-                onClick={() => navigate('/insights')}
-                className="px-4 py-2 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700"
+                onClick={() => navigate('/meal-planning')}
+                className="text-gray-700 hover:text-gray-900 font-medium"
               >
-                AI Insights
+                🍽️ Meals
+              </button>
+              <button
+                onClick={() => navigate('/activities')}
+                className="text-gray-700 hover:text-gray-900 font-medium"
+              >
+                💪 Activity
+              </button>
+              <button
+                onClick={() => navigate('/insights')}
+                className="text-gray-700 hover:text-gray-900 font-medium"
+              >
+                🧠 Insights
+              </button>
+              <button
+                onClick={() => navigate('/export')}
+                className="text-gray-700 hover:text-gray-900 font-medium"
+              >
+                📊 Export
               </button>
               
-              {/* Profile Menu */}
               <div className="relative">
                 <button
                   onClick={() => setShowProfileMenu(!showProfileMenu)}
-                  className="p-2 rounded-lg hover:bg-gray-100"
+                  className="flex items-center space-x-2 text-gray-700 hover:text-gray-900"
                 >
-                  ⚙️
+                  <div className="w-8 h-8 bg-blue-600 rounded-full flex items-center justify-center text-white font-semibold">
+                    {userData?.email?.charAt(0).toUpperCase()}
+                  </div>
                 </button>
                 
                 {showProfileMenu && (
-                  <div className="absolute right-0 mt-2 w-48 bg-white rounded-lg shadow-lg border py-1 z-50">
+                  <div className="absolute right-0 mt-2 w-48 bg-white rounded-md shadow-lg py-1 z-50">
+                    <div className="px-4 py-2 text-sm text-gray-700 border-b">
+                      {userData?.email}
+                    </div>
                     <button
                       onClick={() => {
                         navigate('/profile');
                         setShowProfileMenu(false);
                       }}
-                      className="w-full text-left px-4 py-2 hover:bg-gray-50"
+                      className="w-full text-left px-4 py-2 text-sm text-gray-700 hover:bg-gray-100"
                     >
                       👤 Profile
                     </button>
                     <button
                       onClick={() => {
-                        navigate('/privacy-settings');
+                        navigate('/settings');
                         setShowProfileMenu(false);
                       }}
-                      className="w-full text-left px-4 py-2 hover:bg-gray-50"
+                      className="w-full text-left px-4 py-2 text-sm text-gray-700 hover:bg-gray-100"
+                    >
+                      ⚙️ Settings
+                    </button>
+                    <button
+                      onClick={() => {
+                        navigate('/privacy');
+                        setShowProfileMenu(false);
+                      }}
+                      className="w-full text-left px-4 py-2 text-sm text-gray-700 hover:bg-gray-100"
                     >
                       🔒 Privacy Settings
                     </button>
@@ -413,14 +501,14 @@ export default function EnhancedDashboard() {
                         navigate('/setup');
                         setShowProfileMenu(false);
                       }}
-                      className="w-full text-left px-4 py-2 hover:bg-gray-50"
+                      className="w-full text-left px-4 py-2 text-sm text-gray-700 hover:bg-gray-100"
                     >
                       🔧 Setup Wizard
                     </button>
                     <hr className="my-1" />
                     <button
                       onClick={handleLogout}
-                      className="w-full text-left px-4 py-2 hover:bg-gray-50 text-red-600"
+                      className="w-full text-left px-4 py-2 text-sm text-red-600 hover:bg-gray-100"
                     >
                       🚪 Logout
                     </button>
@@ -433,6 +521,16 @@ export default function EnhancedDashboard() {
       </header>
 
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+        {/* Welcome Message */}
+        <div className="mb-8">
+          <h2 className="text-3xl font-bold text-gray-900">
+            Welcome back, {userData?.email?.split('@')[0]}!
+          </h2>
+          <p className="text-gray-600 mt-2">
+            {new Date().toLocaleDateString('en-US', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })}
+          </p>
+        </div>
+
         {/* Key Metrics Grid */}
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 mb-8">
           <MetricCard
@@ -461,229 +559,251 @@ export default function EnhancedDashboard() {
           <MetricCard
             title="Weekly Activity"
             value={`${summary?.activity?.last7d?.daysActive || 0} days`}
-            subtitle={`${summary?.activity?.last7d?.totalMinutes || 0} total minutes`}
+            subtitle={`${summary?.activity?.last7d?.totalMinutes || 0} min total`}
             icon="🏃"
-            color="success"
+            color="warning"
           />
         </div>
 
-        {/* Progress Section */}
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 mb-8">
-          {/* Goal Progress */}
-          <div className="bg-white rounded-xl shadow-sm p-6">
-            <h3 className="text-lg font-semibold text-gray-900 mb-4">Goal Progress</h3>
-            <div className="flex justify-center mb-4">
-              <ProgressRing 
-                progress={summary?.weight?.progressToGoalPct || 0} 
-                label="Weight Goal"
-              />
-            </div>
-            <div className="space-y-2 text-sm">
-              <div className="flex justify-between">
-                <span className="text-gray-600">Starting</span>
-                <span className="font-medium">{profile?.starting_weight_kg || '—'} kg</span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-gray-600">Current</span>
-                <span className="font-medium">{summary?.weight?.currentKg || '—'} kg</span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-gray-600">Target</span>
-                <span className="font-medium">{profile?.target_value || '—'} kg</span>
-              </div>
-            </div>
-          </div>
-
-          {/* Milestones */}
-          <div className="bg-white rounded-xl shadow-sm p-6">
-            <h3 className="text-lg font-semibold text-gray-900 mb-4">Milestones</h3>
-            <MilestoneTracker milestones={milestones.slice(0, 5)} />
-          </div>
-
-          {/* Latest AI Insights */}
-          <div className="bg-white rounded-xl shadow-sm p-6">
-            <div className="flex items-center justify-between mb-4">
-              <h3 className="text-lg font-semibold text-gray-900">AI Insights</h3>
-              <button
-                onClick={() => navigate('/insights')}
-                className="text-sm text-indigo-600 hover:text-indigo-700"
-              >
-                View all →
-              </button>
-            </div>
-            <div className="space-y-3">
-              {latestInsights.length > 0 ? (
-                latestInsights.slice(0, 3).map((insight, idx) => (
-                  <div key={idx} className="p-3 bg-gray-50 rounded-lg">
-                    <div className="flex items-start space-x-2">
-                      <span className={`text-xs px-2 py-1 rounded ${
-                        insight.priority === 'high' ? 'bg-red-100 text-red-700' :
-                        insight.priority === 'medium' ? 'bg-yellow-100 text-yellow-700' :
-                        'bg-green-100 text-green-700'
-                      }`}>
-                        {insight.priority}
-                      </span>
-                      <p className="text-sm text-gray-700 flex-1">{insight.recommendation}</p>
-                    </div>
-                  </div>
-                ))
-              ) : (
-                <p className="text-sm text-gray-500">No insights yet. Generate some!</p>
-              )}
-            </div>
+        {/* Time Range Selector */}
+        <div className="flex justify-end mb-4">
+          <div className="bg-white rounded-lg shadow px-2 py-1">
+            <button
+              onClick={() => setSelectedTimeRange('7d')}
+              className={`px-3 py-1 rounded ${selectedTimeRange === '7d' ? 'bg-blue-600 text-white' : 'text-gray-700'}`}
+            >
+              7 Days
+            </button>
+            <button
+              onClick={() => setSelectedTimeRange('30d')}
+              className={`px-3 py-1 rounded ${selectedTimeRange === '30d' ? 'bg-blue-600 text-white' : 'text-gray-700'}`}
+            >
+              30 Days
+            </button>
+            <button
+              onClick={() => setSelectedTimeRange('90d')}
+              className={`px-3 py-1 rounded ${selectedTimeRange === '90d' ? 'bg-blue-600 text-white' : 'text-gray-700'}`}
+            >
+              90 Days
+            </button>
           </div>
         </div>
 
-        {/* Charts Section */}
+        {/* Charts Row */}
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-8">
           {/* Weight Progress Chart */}
-          <div className="bg-white rounded-xl shadow-sm p-6">
-            <h3 className="text-lg font-semibold text-gray-900 mb-4">Weight Progress</h3>
-            <ResponsiveContainer width="100%" height={300}>
-              <LineChart data={weightChartData}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#f0f0f0" />
-                <XAxis dataKey="date" tick={{ fontSize: 12 }} />
-                <YAxis tick={{ fontSize: 12 }} />
+          <div className="bg-white rounded-lg shadow p-6">
+            <h2 className="text-lg font-semibold text-gray-900 mb-4">Weight Progress</h2>
+            <ResponsiveContainer width="100%" height={250}>
+              <LineChart data={prepareWeightChartData()}>
+                <CartesianGrid strokeDasharray="3 3" />
+                <XAxis dataKey="date" />
+                <YAxis domain={['dataMin - 2', 'dataMax + 2']} />
                 <Tooltip />
                 <Legend />
-                <Line
-                  type="monotone"
-                  dataKey="weight"
-                  stroke={COLORS.primary}
+                <Line 
+                  type="monotone" 
+                  dataKey="weight" 
+                  stroke={COLORS.primary} 
                   strokeWidth={2}
-                  dot={{ fill: COLORS.primary, r: 4 }}
                   name="Weight (kg)"
                 />
                 {profile?.target_value && (
-                  <ReferenceLine
-                    y={parseFloat(profile.target_value)}
-                    stroke={COLORS.success}
+                  <Line 
+                    type="monotone" 
+                    dataKey="target" 
+                    stroke={COLORS.danger} 
                     strokeDasharray="5 5"
-                    label="Goal"
+                    name="Target"
                   />
                 )}
               </LineChart>
             </ResponsiveContainer>
           </div>
 
-          {/* Wellness Score Chart */}
-          <div className="bg-white rounded-xl shadow-sm p-6">
-            <h3 className="text-lg font-semibold text-gray-900 mb-4">Wellness Score Trend</h3>
-            <ResponsiveContainer width="100%" height={300}>
-              <AreaChart data={wellnessChartData}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#f0f0f0" />
-                <XAxis dataKey="date" tick={{ fontSize: 12 }} />
-                <YAxis domain={[0, 100]} tick={{ fontSize: 12 }} />
-                <Tooltip />
-                <Legend />
-                <Area
-                  type="monotone"
-                  dataKey="score"
-                  stroke={COLORS.secondary}
-                  fill={COLORS.secondary}
-                  fillOpacity={0.3}
-                  strokeWidth={2}
-                  name="Wellness Score"
-                />
-                <ReferenceLine
-                  y={80}
-                  stroke={COLORS.success}
-                  strokeDasharray="5 5"
-                  label="Target"
-                />
-              </AreaChart>
-            </ResponsiveContainer>
-          </div>
-
           {/* Activity Chart */}
-          <div className="bg-white rounded-xl shadow-sm p-6">
-            <h3 className="text-lg font-semibold text-gray-900 mb-4">Weekly Activity</h3>
-            <ResponsiveContainer width="100%" height={300}>
-              <BarChart data={activityChartData}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#f0f0f0" />
-                <XAxis dataKey="day" tick={{ fontSize: 12 }} />
-                <YAxis tick={{ fontSize: 12 }} />
+          <div className="bg-white rounded-lg shadow p-6">
+            <h2 className="text-lg font-semibold text-gray-900 mb-4">Weekly Activity</h2>
+            <ResponsiveContainer width="100%" height={250}>
+              <BarChart data={prepareActivityChartData()}>
+                <CartesianGrid strokeDasharray="3 3" />
+                <XAxis dataKey="date" />
+                <YAxis yAxisId="left" />
+                <YAxis yAxisId="right" orientation="right" />
                 <Tooltip />
                 <Legend />
-                <Bar
-                  dataKey="minutes"
-                  fill={COLORS.info}
+                <Bar 
+                  yAxisId="left"
+                  dataKey="minutes" 
+                  fill={COLORS.secondary}
                   name="Minutes"
-                  radius={[8, 8, 0, 0]}
+                />
+                <Bar 
+                  yAxisId="right"
+                  dataKey="calories" 
+                  fill={COLORS.tertiary}
+                  name="Calories"
                 />
               </BarChart>
             </ResponsiveContainer>
           </div>
+        </div>
 
-          {/* Activity Distribution */}
-          <div className="bg-white rounded-xl shadow-sm p-6">
-            <h3 className="text-lg font-semibold text-gray-900 mb-4">Activity Types (30 days)</h3>
-            {summary?.activity?.last30d?.byType && Object.keys(summary.activity.last30d.byType).length > 0 ? (
-              <ResponsiveContainer width="100%" height={300}>
+        {/* Wellness and Nutrition Row */}
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 mb-8">
+          {/* Wellness Radar Chart */}
+          <div className="bg-white rounded-lg shadow p-6">
+            <h2 className="text-lg font-semibold text-gray-900 mb-4">Wellness Components</h2>
+            <ResponsiveContainer width="100%" height={250}>
+              <RadarChart data={prepareWellnessRadarData()}>
+                <PolarGrid />
+                <PolarAngleAxis dataKey="metric" />
+                <PolarRadiusAxis domain={[0, 100]} />
+                <Radar 
+                  name="Score" 
+                  dataKey="value" 
+                  stroke={COLORS.info} 
+                  fill={COLORS.info} 
+                  fillOpacity={0.6} 
+                />
+              </RadarChart>
+            </ResponsiveContainer>
+          </div>
+
+          {/* Nutrition Breakdown */}
+          {nutritionData && (
+            <div className="bg-white rounded-lg shadow p-6">
+              <h2 className="text-lg font-semibold text-gray-900 mb-4">Today's Nutrition</h2>
+              <ResponsiveContainer width="100%" height={250}>
                 <PieChart>
                   <Pie
-                    data={Object.entries(summary.activity.last30d.byType).map(([key, value]) => ({
-                      name: key,
-                      value: value
-                    }))}
+                    data={prepareNutritionPieData()}
                     cx="50%"
                     cy="50%"
                     labelLine={false}
-                    label={({ name, percent }) => `${name} ${(percent * 100).toFixed(0)}%`}
+                    label={entry => `${entry.name}: ${entry.value}g`}
                     outerRadius={80}
                     fill="#8884d8"
                     dataKey="value"
                   >
-                    {Object.entries(summary.activity.last30d.byType).map((entry, index) => (
-                      <Cell key={`cell-${index}`} fill={COLORS.chart[index % COLORS.chart.length]} />
+                    {prepareNutritionPieData().map((entry, index) => (
+                      <Cell key={`cell-${index}`} fill={entry.color} />
                     ))}
                   </Pie>
                   <Tooltip />
                 </PieChart>
               </ResponsiveContainer>
-            ) : (
-              <div className="flex items-center justify-center h-[300px] text-gray-500">
-                No activity data available
+              <div className="mt-4 text-center">
+                <p className="text-sm text-gray-600">
+                  Total Calories: {nutritionData.nutritional_summary?.calories || 0}
+                </p>
               </div>
-            )}
+            </div>
+          )}
+
+          {/* Milestones */}
+          <div className="bg-white rounded-lg shadow p-6">
+            <h2 className="text-lg font-semibold text-gray-900 mb-4">Milestones</h2>
+            <div className="space-y-4">
+              {milestones.map((milestone, index) => (
+                <div key={index}>
+                  <div className="flex justify-between items-center mb-1">
+                    <span className="text-sm font-medium text-gray-700">{milestone.label}</span>
+                    <span className="text-sm text-gray-500">{milestone.target}</span>
+                  </div>
+                  <div className="w-full bg-gray-200 rounded-full h-2.5">
+                    <div 
+                      className={`h-2.5 rounded-full ${
+                        milestone.achieved ? 'bg-green-600' : 'bg-blue-600'
+                      }`}
+                      style={{ width: `${milestone.progress}%` }}
+                    ></div>
+                  </div>
+                  {milestone.achieved && (
+                    <span className="text-xs text-green-600 mt-1">✓ Achieved</span>
+                  )}
+                </div>
+              ))}
+            </div>
           </div>
         </div>
 
+        {/* Latest Insights */}
+        {latestInsights.length > 0 && (
+          <div className="bg-white rounded-lg shadow p-6 mb-8">
+            <div className="flex justify-between items-center mb-4">
+              <h2 className="text-lg font-semibold text-gray-900">Latest AI Insights</h2>
+              <button
+                onClick={() => navigate('/insights')}
+                className="text-blue-600 hover:text-blue-700 text-sm font-medium"
+              >
+                View All →
+              </button>
+            </div>
+            <div className="space-y-3">
+              {latestInsights.slice(0, 3).map((insight, index) => (
+                <InsightCard key={index} insight={insight} />
+              ))}
+            </div>
+          </div>
+        )}
+
         {/* Quick Actions */}
-        <div className="bg-white rounded-xl shadow-sm p-6">
-          <h3 className="text-lg font-semibold text-gray-900 mb-4">Quick Actions</h3>
+        <div className="mb-8">
+          <h2 className="text-lg font-semibold text-gray-900 mb-4">Quick Actions</h2>
           <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-            <button
-              onClick={() => navigate('/activities')}
-              className="p-4 bg-gray-50 rounded-lg hover:bg-gray-100 text-center"
-            >
-              <span className="text-2xl mb-2 block">🏃</span>
-              <span className="text-sm">Log Activity</span>
-            </button>
-            <button
+            <QuickActionCard
+              title="Log Weight"
+              icon="⚖️"
               onClick={() => navigate('/weights')}
-              className="p-4 bg-gray-50 rounded-lg hover:bg-gray-100 text-center"
-            >
-              <span className="text-2xl mb-2 block">⚖️</span>
-              <span className="text-sm">Log Weight</span>
-            </button>
-            <button
+              color="blue"
+            />
+            <QuickActionCard
+              title="Log Activity"
+              icon="🏃"
+              onClick={() => navigate('/activities')}
+              color="green"
+            />
+            <QuickActionCard
+              title="Plan Meals"
+              icon="🍽️"
+              onClick={() => navigate('/meal-planning')}
+              color="purple"
+            />
+            <QuickActionCard
+              title="Get Insights"
+              icon="🧠"
               onClick={() => navigate('/insights')}
-              className="p-4 bg-gray-50 rounded-lg hover:bg-gray-100 text-center"
-            >
-              <span className="text-2xl mb-2 block">🤖</span>
-              <span className="text-sm">Get AI Insights</span>
-            </button>
-            <button
-              onClick={() => navigate('/summary')}
-              className="p-4 bg-gray-50 rounded-lg hover:bg-gray-100 text-center"
-            >
-              <span className="text-2xl mb-2 block">📊</span>
-              <span className="text-sm">View Summary</span>
-            </button>
+              color="yellow"
+            />
           </div>
         </div>
+
+        {/* Recent Activity */}
+        {activityHistory.length > 0 && (
+          <div className="bg-white rounded-lg shadow p-6">
+            <h2 className="text-lg font-semibold text-gray-900 mb-4">Recent Activities</h2>
+            <div className="space-y-2">
+              {activityHistory.slice(0, 5).map((activity, index) => (
+                <div key={index} className="flex justify-between items-center py-2 border-b last:border-0">
+                  <div>
+                    <p className="font-medium text-gray-900">{activity.activity_type}</p>
+                    <p className="text-sm text-gray-500">
+                      {new Date(activity.date).toLocaleDateString()}
+                    </p>
+                  </div>
+                  <div className="text-right">
+                    <p className="font-medium text-gray-900">{activity.duration_minutes} min</p>
+                    <p className="text-sm text-gray-500">{activity.calories_burned} cal</p>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );
-}
+};
+
+export default EnhancedDashboard;

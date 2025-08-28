@@ -16,6 +16,8 @@ const aiRoutes = require('./routes/ai');
 const summaryRouter = require('./routes/summary');
 const setupRouter = require('./routes/setup');
 const exportRouter = require('./routes/export');
+const mealPlanningRoutes = require('./routes/mealPlanning');
+const authOauthRouter = require('./routes/authOAuth');
 
 const app = express();
 app.use(express.json());
@@ -88,6 +90,7 @@ app.get('/health', async (req, res) => {
 app.use('/auth/login', authLimiter);
 app.use('/auth/register', authLimiter);
 app.use('/auth', authRouter);
+app.use('/auth', authOauthRouter);
 
 // ─── Health Profile CRUD ──────────────────────────────────────────────────────────
 app.use('/health-profile', healthProfileRouter);
@@ -117,6 +120,13 @@ app.use('/setup', setupRouter);
 // ─── Data Export ──────────────────────────────────────────────────────────────────
 app.use('/export', exportRouter);
 
+// ─── Meal Planning Routes - NOW WITH /api PREFIX ─────────────────────────────────
+// This is the only route that needs /api prefix to match the frontend expectations
+app.use('/api/meal-planning', mealPlanningRoutes);
+
+// Also add /meal-planning route for backward compatibility
+app.use('/meal-planning', mealPlanningRoutes);
+
 // ─── Protected Example Route ──────────────────────────────────────────────────────
 app.get('/profile', authMiddleware, async (req, res) => {
   res.json({
@@ -137,6 +147,5 @@ app.use((err, req, res, next) => {
 // ─── Start Server ─────────────────────────────────────────────────────────────────
 const PORT = process.env.PORT || 4000;
 app.listen(PORT, () => {
-  console.log(`API running on http://localhost:${PORT}`);
-  console.log(`Environment: ${process.env.NODE_ENV || 'development'}`);
+  console.log(`Server running on port ${PORT}`);
 });

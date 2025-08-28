@@ -1,8 +1,10 @@
 // web/src/utils/axiosInstance.js
 import axios from "axios";
 
+// Use relative URLs to work with the proxy configuration
+// The proxy in package.json will forward these to http://localhost:4000
 const axiosInstance = axios.create({
-  baseURL: "/",
+  baseURL: "/",  // Use relative URL to work with proxy
   withCredentials: true,
 });
 
@@ -87,6 +89,7 @@ async function performRefresh() {
   }
   
   try {
+    // Use relative URL for refresh endpoint
     const res = await axios.post("/auth/refresh", { refreshToken: rt }, { withCredentials: true });
     const newAccessToken = res?.data?.accessToken;
     const newRefreshToken = res?.data?.refreshToken;

@@ -11,7 +11,7 @@ console.log(process.env.OPENAI_API_KEY)
 async function testAI() {
   try {
     const response = await openai.chat.completions.create({
-      model: "gpt-3.5-turbo",
+      model: "gpt-4-turbo",
       messages: [{ role: "user", content: "Say hello in one sentence." }],
       temperature: 0.2,
       max_tokens: 50,
