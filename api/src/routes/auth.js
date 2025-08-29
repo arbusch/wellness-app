@@ -9,6 +9,8 @@ const db         = require('../../models'); // Add this for delete account
 const speakeasy  = require('speakeasy');
 const qrcode     = require('qrcode');
 const passport   = require('../../config/passport'); // Correct path
+const authMiddleware = require('../middleware/auth');
+
 
 const router = express.Router();
 
@@ -286,6 +288,13 @@ router.post('/login', async (req, res) => {
   }
 });
 
+// ─── Logout ───────────────────────────────────────────────────────────────────
+
+router.post('/logout', authMiddleware, (req, res) => {
+  res.json({ message: 'Logout successful' });
+});
+
+
 // ─── Refresh Token ─────────────────────────────────────────────────────────────
 router.post('/refresh', (req, res) => {
   const { refreshToken } = req.body;
@@ -498,7 +507,6 @@ router.post('/disable-2fa', async (req, res) => {
   }
 });
 
-const authMiddleware = require('../middleware/auth');
 
 router.get('/user/me', authMiddleware, async (req, res) => {
   try {
