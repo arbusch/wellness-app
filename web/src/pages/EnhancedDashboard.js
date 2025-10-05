@@ -1,7 +1,8 @@
-// ~/wellness-app/client/src/components/EnhancedDashboard.js
+// ~/wellness-app/client/src/pages/EnhancedDashboard.js
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import axios from 'axios';
+import NutritionalDashboardWidget from '../components/NutritionalDashboardWidget';
 import {
   LineChart,
   Line,
@@ -519,6 +520,10 @@ const EnhancedDashboard = () => {
           </div>
         </div>
       </header>
+
+        <div className="grid grid-cols-1 gap-6 mb-8">
+          <NutritionalDashboardWidget />
+        </div>
 
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
         {/* Welcome Message */}

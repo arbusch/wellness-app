@@ -11,5 +11,8 @@
     "postcss": "^8.5.6",
     "sequelize-cli": "^6.6.0",
     "tailwindcss": "^4.1.11"
-  }
+  },
+  "scripts": {
+  "start": "concurrently \"cd web && npm start\" \"cd api && npm start\""
+}
 }

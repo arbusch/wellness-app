@@ -37,6 +37,7 @@ const generalLimiter = rateLimit({
   message: 'Too many requests from this IP, please try again later.',
   standardHeaders: true,
   legacyHeaders: false,
+  // Remove custom keyGenerator to use default (which handles IPv6 properly)
 });
 
 // Strict rate limit for AI endpoints: 10 requests per minute
@@ -46,14 +47,8 @@ const aiLimiter = rateLimit({
   message: 'AI rate limit exceeded. Please wait before making more requests.',
   standardHeaders: true,
   legacyHeaders: false,
-  keyGenerator: (req) => {
-    // Use user ID if authenticated, otherwise use IP
-    return req.user?.id || req.ip;
-  },
-  skip: (req) => {
-    // Skip validation for IPv6 check since we're using user ID when available
-    return false;
-  }
+  // FIXED: Use default keyGenerator or properly handle IPv6
+  // If you need user-based limiting, do it in the route handler instead
 });
 
 // Auth rate limit: 10 attempts per 15 minutes
@@ -62,6 +57,9 @@ const authLimiter = rateLimit({
   max: 10,
   message: 'Too many authentication attempts. Please try again later.',
   skipSuccessfulRequests: true,
+  standardHeaders: true,
+  legacyHeaders: false,
+  // Use default IP-based limiting
 });
 
 // Apply general rate limit to all routes
@@ -121,10 +119,7 @@ app.use('/setup', setupRouter);
 app.use('/export', exportRouter);
 
 // ─── Meal Planning Routes - NOW WITH /api PREFIX ─────────────────────────────────
-// This is the only route that needs /api prefix to match the frontend expectations
 app.use('/api/meal-planning', mealPlanningRoutes);
-
-// Also add /meal-planning route for backward compatibility
 app.use('/meal-planning', mealPlanningRoutes);
 
 // ─── Protected Example Route ──────────────────────────────────────────────────────
@@ -149,3 +144,5 @@ const PORT = process.env.PORT || 4000;
 app.listen(PORT, () => {
   console.log(`Server running on port ${PORT}`);
 });
+
+module.exports = app;

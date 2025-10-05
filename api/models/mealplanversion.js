@@ -1,43 +1,55 @@
-// api/models/mealplanversion.js
 'use strict';
-const { Model } = require('sequelize');
 
 module.exports = (sequelize, DataTypes) => {
-  class MealPlanVersion extends Model {
-    static associate(models) {
-      MealPlanVersion.belongsTo(models.MealPlan, { 
-        foreignKey: 'meal_plan_id',
-        as: 'meal_plan' 
-      });
-    }
-  }
-
-  MealPlanVersion.init({
+  const MealPlanVersion = sequelize.define('MealPlanVersion', {
     id: {
-      type: DataTypes.UUID,
-      defaultValue: DataTypes.UUIDV4,
+      type: DataTypes.INTEGER,
       primaryKey: true,
+      autoIncrement: true
     },
     meal_plan_id: {
-      type: DataTypes.UUID,
+      type: DataTypes.INTEGER,
       allowNull: false,
+      references: {
+        model: 'meal_plans',
+        key: 'id'
+      }
     },
     version: {
       type: DataTypes.INTEGER,
-      allowNull: false,
+      allowNull: false
     },
-    snapshot: {
+    data: {
       type: DataTypes.JSONB,
-      allowNull: false,
+      allowNull: false
+      // ✅ Remove custom getter/setter - let Sequelize handle this natively
     },
-    change_description: {
-      type: DataTypes.TEXT,
+    description: {
+      type: DataTypes.STRING,
+      allowNull: true
+    },
+    created_at: {
+      type: DataTypes.DATE,
+      defaultValue: DataTypes.NOW
     }
   }, {
-    sequelize,
-    modelName: 'MealPlanVersion',
     tableName: 'meal_plan_versions',
+    timestamps: false, // you can switch to true if you want Sequelize to manage timestamps
+    underscored: true,
+    indexes: [
+      {
+        unique: true,
+        fields: ['meal_plan_id', 'version']
+      }
+    ]
   });
+
+  MealPlanVersion.associate = (models) => {
+    MealPlanVersion.belongsTo(models.MealPlan, {
+      foreignKey: 'meal_plan_id',
+      as: 'meal_plan'
+    });
+  };
 
   return MealPlanVersion;
 };

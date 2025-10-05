@@ -1,5 +1,5 @@
 /* api/controllers/aiController.js */
-const openai = require("../services/ai/openAIclient");
+const openai = require("../services/ai/openAIClient");
 const { buildHealthInsightPrompt } = require("../services/ai/promptBuilder");
 const { validateInsights } = require("../services/ai/insightValidator");
 const db = require("../models");
@@ -53,7 +53,7 @@ let insights = null;
 let modelOutput = null;
 
 try {
-  const model = process.env.OPENAI_MODEL || "gpt-4-turbo";
+  const model = process.env.OPENAI_MODEL || "gpt-3.5-turbo";
   const completion = await openai.chat.completions.create({
     model,
     messages: [{ role: "user", content: prompt }],

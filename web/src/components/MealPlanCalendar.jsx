@@ -38,6 +38,13 @@ export default function MealPlanCalendar({ mealPlan, onMealSwap, onMealRegenerat
     setDraggedMeal(null);
   };
 
+  const handleDateClick = (dateStr) => {
+    // Only call onDateSelect if it's provided as a function
+    if (typeof onDateSelect === 'function') {
+      onDateSelect(dateStr);
+    }
+  };
+
   const getMealTypeIcon = (mealType) => {
     switch (mealType) {
       case 'breakfast': return '🌅';
@@ -80,7 +87,7 @@ export default function MealPlanCalendar({ mealPlan, onMealSwap, onMealRegenerat
             <div key={dateStr} className="bg-white rounded-lg border">
               <div 
                 className="p-3 bg-gray-50 border-b cursor-pointer hover:bg-gray-100"
-                onClick={() => onDateSelect(dateStr)}
+                onClick={() => handleDateClick(dateStr)}
               >
                 <div className="text-center">
                   <div className="font-semibold">{dayName}</div>
@@ -101,15 +108,31 @@ export default function MealPlanCalendar({ mealPlan, onMealSwap, onMealRegenerat
                   >
                     <div className="flex items-center justify-between">
                       <span className="text-lg">{getMealTypeIcon(meal.meal_type)}</span>
-                      <div className="dropdown">
-                        <button className="text-gray-400 hover:text-gray-600">⋮</button>
-                        <div className="dropdown-content hidden">
+                      <div className="dropdown relative">
+                        <button 
+                          className="text-gray-400 hover:text-gray-600"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            // Toggle dropdown visibility
+                            const dropdown = e.currentTarget.nextElementSibling;
+                            if (dropdown) {
+                              dropdown.classList.toggle('hidden');
+                            }
+                          }}
+                        >
+                          ⋮
+                        </button>
+                        <div className="dropdown-content hidden absolute right-0 mt-1 w-32 bg-white rounded shadow-lg z-10">
                           <button
                             onClick={(e) => {
                               e.stopPropagation();
-                              onMealRegenerate(meal.id);
+                              if (typeof onMealRegenerate === 'function') {
+                                onMealRegenerate(meal.id);
+                              }
+                              // Hide dropdown
+                              e.currentTarget.parentElement.classList.add('hidden');
                             }}
-                            className="block px-2 py-1 text-sm hover:bg-gray-100"
+                            className="block w-full text-left px-3 py-2 text-sm hover:bg-gray-100"
                           >
                             Regenerate
                           </button>
@@ -144,14 +167,11 @@ export default function MealPlanCalendar({ mealPlan, onMealSwap, onMealRegenerat
           <div className="flex justify-between items-start">
             <div>
               <h3 className="text-lg font-semibold">
-                {selectedMeal.recipe?.title || selectedMeal.custom_meal?.title}
+                {selectedMeal.recipe?.title || selectedMeal.custom_meal?.title || 'Meal'}
               </h3>
               <p className="text-sm text-gray-600 mt-1">
                 {getMealTypeIcon(selectedMeal.meal_type)} {selectedMeal.meal_type} • 
-                {new Date(selectedMeal.scheduled_time).toLocaleTimeString([], { 
-                  hour: '2-digit', 
-                  minute: '2-digit' 
-                })}
+                {new Date(selectedMeal.scheduled_time).toLocaleString()}
               </p>
             </div>
             <button
@@ -162,32 +182,33 @@ export default function MealPlanCalendar({ mealPlan, onMealSwap, onMealRegenerat
             </button>
           </div>
           
-          <div className="mt-4 grid grid-cols-4 gap-4">
-            <div className="text-center">
-              <div className="text-2xl font-bold text-indigo-600">
-                {selectedMeal.nutritional_info?.calories || 0}
+          {selectedMeal.nutritional_info && (
+            <div className="mt-4 grid grid-cols-4 gap-2">
+              <div className="text-center p-2 bg-gray-50 rounded">
+                <div className="text-xs text-gray-500">Calories</div>
+                <div className="font-semibold">{selectedMeal.nutritional_info.calories}</div>
               </div>
-              <div className="text-xs text-gray-500">Calories</div>
-            </div>
-            <div className="text-center">
-              <div className="text-2xl font-bold text-green-600">
-                {selectedMeal.nutritional_info?.protein || 0}g
+              <div className="text-center p-2 bg-gray-50 rounded">
+                <div className="text-xs text-gray-500">Protein</div>
+                <div className="font-semibold">{selectedMeal.nutritional_info.protein}g</div>
               </div>
-              <div className="text-xs text-gray-500">Protein</div>
-            </div>
-            <div className="text-center">
-              <div className="text-2xl font-bold text-yellow-600">
-                {selectedMeal.nutritional_info?.carbs || 0}g
+              <div className="text-center p-2 bg-gray-50 rounded">
+                <div className="text-xs text-gray-500">Carbs</div>
+                <div className="font-semibold">{selectedMeal.nutritional_info.carbs}g</div>
               </div>
-              <div className="text-xs text-gray-500">Carbs</div>
-            </div>
-            <div className="text-center">
-              <div className="text-2xl font-bold text-red-600">
-                {selectedMeal.nutritional_info?.fats || 0}g
+              <div className="text-center p-2 bg-gray-50 rounded">
+                <div className="text-xs text-gray-500">Fats</div>
+                <div className="font-semibold">{selectedMeal.nutritional_info.fats}g</div>
               </div>
-              <div className="text-xs text-gray-500">Fats</div>
             </div>
-          </div>
+          )}
+          
+          {selectedMeal.recipe?.description && (
+            <div className="mt-4">
+              <h4 className="font-medium mb-2">Description</h4>
+              <p className="text-sm text-gray-600">{selectedMeal.recipe.description}</p>
+            </div>
+          )}
         </div>
       )}
     </div>

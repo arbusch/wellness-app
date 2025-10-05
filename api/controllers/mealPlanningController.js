@@ -1,310 +1,154 @@
 // api/controllers/mealPlanningController.js
-const { 
-  DietaryPreferences, 
-  Recipe, 
-  Ingredient, 
-  MealPlan, 
+// COMPLETE VERSION - AI generation fixed, versioning FULLY fixed, all features intact
+
+const {
+  DietaryPreferences,
+  HealthProfile,
+  Recipe,
+  MealPlan,
   Meal,
   ShoppingList,
-  HealthProfile,
-  User 
+  MealPlanVersion,
+  sequelize
 } = require('../models');
 const { Op } = require('sequelize');
-const openAIClient = require('../services/ai/openAIclient');
+const { v4: uuidv4 } = require('uuid');
+
+// Initialize AI services with FIXED imports
+let openAIClient = null;
+let mealPlanGenerator = null;
+let ragService = null;
+
+try {
+  openAIClient = require('../services/ai/openAIClient');
+  console.log('✅ OpenAI client loaded successfully');
+  console.log('  - Type:', typeof openAIClient);
+  console.log('  - Has chat?', !!openAIClient?.chat);
+} catch (error) {
+  console.log('⚠️ OpenAI client not available:', error.message);
+  openAIClient = null;
+}
+
+try {
+  mealPlanGenerator = require('../services/ai/mealPlanGenerator');
+  console.log('✅ Meal plan generator loaded successfully');
+  console.log('  - Has sequentialMealPlanGeneration?', !!mealPlanGenerator?.sequentialMealPlanGeneration);
+} catch (error) {
+  console.log('⚠️ Meal plan generator not available:', error.message);
+  mealPlanGenerator = null;
+}
+
+try {
+  ragService = require('../services/ai/ragService');
+  console.log('✅ RAG service loaded successfully');
+} catch (error) {
+  console.log('⚠️ RAG service not available:', error.message);
+  ragService = null;
+}
 
 /**
- * Dietary Preferences Controller
+ * Get dietary preferences
  */
-exports.getDietaryPreferences = async (req, res) => {
+exports.getPreferences = async (req, res) => {
   try {
     const preferences = await DietaryPreferences.findOne({
       where: { user_id: req.user.id }
     });
-
-    // If no preferences exist, create default ones based on health profile
+    
     if (!preferences) {
-      const healthProfile = await HealthProfile.findOne({
-        where: { user_id: req.user.id }
-      });
-
-      // Calculate default calorie target based on BMR and activity
-      let calorieTarget = 2000; // Default
-      if (healthProfile) {
-        const { weight_kg, height_cm, goal_type } = healthProfile;
-        // Simple BMR calculation (Mifflin-St Jeor)
-        const bmr = (10 * weight_kg) + (6.25 * height_cm) - (5 * 30) + 5; // Assuming age 30
-        
-        if (goal_type === 'weight_loss') {
-          calorieTarget = Math.round(bmr * 1.2 - 500); // Deficit
-        } else if (goal_type === 'weight_gain') {
-          calorieTarget = Math.round(bmr * 1.5 + 300); // Surplus
-        } else {
-          calorieTarget = Math.round(bmr * 1.4); // Maintenance
-        }
-      }
-
-      const defaultPreferences = await DietaryPreferences.create({
-        user_id: req.user.id,
-        calorie_target: calorieTarget,
-        protein_target: Math.round(calorieTarget * 0.3 / 4), // 30% from protein
-        carbs_target: Math.round(calorieTarget * 0.4 / 4), // 40% from carbs
-        fats_target: Math.round(calorieTarget * 0.3 / 9), // 30% from fats
+      return res.json({
+        dietary_restrictions: [],
+        allergies: [],
+        disliked_ingredients: [],
+        cuisine_preferences: [],
+        calorie_target: 2000,
+        protein_target: 100,
+        carbs_target: 250,
+        fats_target: 70,
         meals_per_day: 3,
-        snacks_per_day: 2,
-        timezone: req.user.timezone || 'UTC'
+        snacks_per_day: 1
       });
-
-      return res.json(defaultPreferences);
     }
-
+    
     res.json(preferences);
   } catch (err) {
-    console.error('Error fetching dietary preferences:', err);
-    res.status(500).json({ error: 'Failed to fetch dietary preferences' });
+    console.error('Error fetching preferences:', err);
+    res.status(500).json({ error: 'Failed to fetch preferences' });
   }
 };
 
-exports.updateDietaryPreferences = async (req, res) => {
+/**
+ * Create or update preferences
+ */
+exports.createOrUpdatePreferences = async (req, res) => {
   try {
+    console.log('Received preferences data:', req.body);
+    
     let preferences = await DietaryPreferences.findOne({
       where: { user_id: req.user.id }
     });
-
-    const updateData = {
-      dietary_restrictions: req.body.dietary_restrictions || [],
-      allergies: req.body.allergies || [],
-      disliked_ingredients: req.body.disliked_ingredients || [],
-      cuisine_preferences: req.body.cuisine_preferences || [],
-      calorie_target: req.body.calorie_target,
-      protein_target: req.body.protein_target,
-      carbs_target: req.body.carbs_target,
-      fats_target: req.body.fats_target,
-      meals_per_day: req.body.meals_per_day || 3,
-      snacks_per_day: req.body.snacks_per_day || 2,
-      preferred_meal_times: req.body.preferred_meal_times || {},
-      timezone: req.body.timezone || 'UTC'
+    
+    const cleanData = {
+      dietary_restrictions: Array.isArray(req.body.dietary_restrictions) 
+        ? req.body.dietary_restrictions.filter(item => item && item.trim())
+        : [],
+      allergies: Array.isArray(req.body.allergies) 
+        ? req.body.allergies.filter(item => item && item.trim())
+        : [],
+      cuisine_preferences: Array.isArray(req.body.cuisine_preferences) 
+        ? req.body.cuisine_preferences.filter(item => item && item.trim())
+        : [],
+      disliked_ingredients: Array.isArray(req.body.disliked_ingredients)
+        ? req.body.disliked_ingredients.filter(item => item && item.trim())
+        : (typeof req.body.disliked_ingredients === 'string' && req.body.disliked_ingredients 
+            ? req.body.disliked_ingredients.split(',').map(s => s.trim()).filter(s => s)
+            : []),
+      calorie_target: parseInt(req.body.calorie_target) || 2000,
+      protein_target: parseFloat(req.body.protein_target) || 100,
+      carbs_target: parseFloat(req.body.carbs_target) || 250,
+      fats_target: parseFloat(req.body.fats_target) || 70,
+      meals_per_day: parseInt(req.body.meals_per_day) || 3,
+      snacks_per_day: parseInt(req.body.snacks_per_day) || 0
     };
-
+    
     if (preferences) {
-      await preferences.update(updateData);
+      await preferences.update(cleanData);
     } else {
       preferences = await DietaryPreferences.create({
         user_id: req.user.id,
-        ...updateData
+        ...cleanData
       });
     }
-
+    
     res.json(preferences);
   } catch (err) {
-    console.error('Error updating dietary preferences:', err);
-    res.status(500).json({ error: 'Failed to update dietary preferences' });
+    console.error('Error saving preferences:', err);
+    res.status(500).json({ 
+      error: 'Failed to save preferences',
+      details: err.message
+    });
   }
 };
 
 /**
- * Recipe Controllers
- */
-exports.searchRecipes = async (req, res) => {
-  try {
-    const { query, meal_type, cuisine, dietary_tags, limit = 20 } = req.query;
-
-    const where = {};
-    
-    if (query) {
-      where[Op.or] = [
-        { title: { [Op.iLike]: `%${query}%` } },
-        { summary: { [Op.iLike]: `%${query}%` } }
-      ];
-    }
-
-    if (meal_type) {
-      where.meal = meal_type;
-    }
-
-    if (cuisine) {
-      where.cuisine = cuisine;
-    }
-
-    if (dietary_tags) {
-      const tags = Array.isArray(dietary_tags) ? dietary_tags : [dietary_tags];
-      where.dietary_tags = { [Op.contains]: tags };
-    }
-
-    const recipes = await Recipe.findAll({
-      where,
-      limit: parseInt(limit),
-      order: [['rating', 'DESC']]
-    });
-
-    res.json(recipes);
-  } catch (err) {
-    console.error('Error searching recipes:', err);
-    res.status(500).json({ error: 'Failed to search recipes' });
-  }
-};
-
-exports.getRecipeById = async (req, res) => {
-  try {
-    const recipe = await Recipe.findByPk(req.params.id);
-    if (!recipe) {
-      return res.status(404).json({ error: 'Recipe not found' });
-    }
-    res.json(recipe);
-  } catch (err) {
-    console.error('Error fetching recipe:', err);
-    res.status(500).json({ error: 'Failed to fetch recipe' });
-  }
-};
-
-exports.rateRecipe = async (req, res) => {
-  try {
-    const { rating } = req.body;
-    const recipe = await Recipe.findByPk(req.params.id);
-    
-    if (!recipe) {
-      return res.status(404).json({ error: 'Recipe not found' });
-    }
-
-    const newRatingCount = recipe.rating_count + 1;
-    const newRating = ((recipe.rating * recipe.rating_count) + rating) / newRatingCount;
-
-    await recipe.update({
-      rating: newRating,
-      rating_count: newRatingCount
-    });
-
-    res.json(recipe);
-  } catch (err) {
-    console.error('Error rating recipe:', err);
-    res.status(500).json({ error: 'Failed to rate recipe' });
-  }
-};
-
-exports.substituteIngredients = async (req, res) => {
-  try {
-    const { id } = req.params;
-    const { ingredients_to_substitute, dietary_restrictions } = req.body;
-
-    const recipe = await Recipe.findByPk(id);
-    if (!recipe) {
-      return res.status(404).json({ error: 'Recipe not found' });
-    }
-
-    const prompt = `
-      Suggest substitutions for these ingredients in a ${recipe.title} recipe:
-      Ingredients to substitute: ${ingredients_to_substitute.join(', ')}
-      ${dietary_restrictions ? `Dietary restrictions: ${dietary_restrictions.join(', ')}` : ''}
-      
-      Provide substitutions that maintain the recipe's flavor and texture.
-      Format as JSON: { "substitutions": [{ "original": "...", "substitute": "...", "notes": "..." }] }
-    `;
-
-    const completion = await openAIClient.chat.completions.create({
-      model: "gpt-4-turbo",
-      messages: [
-        { role: "system", content: "You are a culinary expert providing ingredient substitutions." },
-        { role: "user", content: prompt }
-      ],
-      response_format: { type: "json_object" },
-      temperature: 0.7
-    });
-
-    const substitutions = JSON.parse(completion.choices[0].message.content);
-    res.json(substitutions);
-  } catch (err) {
-    console.error('Error suggesting substitutions:', err);
-    res.status(500).json({ error: 'Failed to suggest substitutions' });
-  }
-};
-
-exports.generateCustomRecipe = async (req, res) => {
-  try {
-    const { 
-      meal_type, 
-      cuisine, 
-      dietary_restrictions, 
-      ingredients_available,
-      cooking_time,
-      servings = 4
-    } = req.body;
-
-    const prompt = `
-      Generate a detailed recipe with these requirements:
-      - Meal Type: ${meal_type}
-      - Cuisine: ${cuisine || 'any'}
-      - Dietary Restrictions: ${dietary_restrictions?.join(', ') || 'none'}
-      - Available Ingredients: ${ingredients_available?.join(', ') || 'any'}
-      - Cooking Time: ${cooking_time || 'any'} minutes
-      - Servings: ${servings}
-      
-      Return JSON format:
-      {
-        "title": "Recipe Name",
-        "summary": "Brief description",
-        "cuisine": "cuisine type",
-        "meal": "breakfast/lunch/dinner/snack",
-        "servings": number,
-        "time": minutes,
-        "difficulty_level": "easy/medium/hard",
-        "ingredients": [
-          {"name": "ingredient", "quantity": number, "unit": "unit", "preparation": "how to prepare"}
-        ],
-        "preparation": ["step 1", "step 2", ...],
-        "dietary_tags": ["tag1", "tag2"],
-        "nutritional_info": {
-          "calories": number,
-          "protein": number,
-          "carbs": number,
-          "fats": number,
-          "fiber": number,
-          "sugar": number,
-          "sodium": number
-        }
-      }
-    `;
-
-    const completion = await openAIClient.chat.completions.create({
-      model: "gpt-4-turbo",
-      messages: [
-        { role: "system", content: "You are a professional chef and nutritionist. Generate recipes in valid JSON format." },
-        { role: "user", content: prompt }
-      ],
-      response_format: { type: "json_object" },
-      temperature: 0.7
-    });
-
-    const generatedRecipe = JSON.parse(completion.choices[0].message.content);
-    
-    // Create recipe with unique ID
-    const recipe = await Recipe.create({
-      id: `custom_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`,
-      ...generatedRecipe,
-      source: 'ai-generated',
-      rating: 0,
-      rating_count: 0
-    });
-
-    res.json(recipe);
-  } catch (err) {
-    console.error('Error generating recipe:', err);
-    res.status(500).json({ error: 'Failed to generate recipe' });
-  }
-};
-
-/**
- * Meal Plan Controllers - WITH PROPER AI GENERATION
+ * Generate meal plan - FIXED with proper versioning
  */
 exports.generateMealPlan = async (req, res) => {
   try {
     const { 
       duration = 'weekly', 
       start_date = new Date().toISOString(),
-      regenerate_existing = false 
+      use_ai = false
     } = req.body;
 
-    console.log('Starting meal plan generation:', { duration, start_date, user_id: req.user.id });
+    console.log('🍽️ Generating meal plan:', { 
+      duration, 
+      start_date, 
+      use_ai,
+      openAIClient_available: !!openAIClient,
+      mealPlanGenerator_available: !!mealPlanGenerator
+    });
 
-    // Get user preferences and health profile
     const [preferences, healthProfile] = await Promise.all([
       DietaryPreferences.findOne({ where: { user_id: req.user.id } }),
       HealthProfile.findOne({ where: { user_id: req.user.id } })
@@ -316,251 +160,337 @@ exports.generateMealPlan = async (req, res) => {
       });
     }
 
-    // Deactivate existing active meal plans if regenerating
-    if (regenerate_existing) {
+    console.log('User dietary restrictions:', preferences.dietary_restrictions);
+
+    // FIXED: Check for existing active plan to version it
+    const existingPlan = await MealPlan.findOne({
+      where: { 
+        user_id: req.user.id, 
+        is_active: true 
+      },
+      include: [{
+        model: Meal,
+        as: 'meals',
+        include: [{
+          model: Recipe,
+          as: 'recipe'
+        }]
+      }]
+    });
+
+    const isUpdatingExistingPlan = !!existingPlan;
+    let currentVersion = 1;
+    
+    if (existingPlan) {
+      currentVersion = existingPlan.version || 1;
+      
+      // FIXED: Only create version if there are meals to save
+      if (existingPlan.meals && existingPlan.meals.length > 0) {
+        await createMealPlanVersion(
+          existingPlan, 
+          `Version ${currentVersion} - saved before regeneration`
+        );
+        console.log(`📦 Saved version ${currentVersion} before regenerating`);
+      } else {
+        console.log(`⚠️ Skipping version save - no meals in existing plan`);
+      }
+    }
+
+    // FIXED: Check if AI is requested AND available, then use proper AI generation
+    if (use_ai) {
+      if (!openAIClient || !mealPlanGenerator) {
+        console.log('⚠️ AI requested but not available, using standard generation');
+        console.log('  - openAIClient:', !!openAIClient);
+        console.log('  - mealPlanGenerator:', !!mealPlanGenerator);
+      } else {
+        try {
+          console.log('🤖 Starting AI meal plan generation...');
+          
+          const startDate = new Date(start_date);
+          startDate.setHours(0, 0, 0, 0);
+          const days = duration === 'daily' ? 1 : 7;
+          const endDate = new Date(startDate);
+          endDate.setDate(endDate.getDate() + days - 1);
+          
+          const mealStructure = {
+            meals_per_day: preferences.meals_per_day || 3,
+            snacks_per_day: preferences.snacks_per_day || 0,
+            total_meals: (preferences.meals_per_day || 3) + (preferences.snacks_per_day || 0)
+          };
+          
+          console.log('📊 Calling sequentialMealPlanGeneration with structure:', mealStructure);
+          
+          const generationResult = await mealPlanGenerator.sequentialMealPlanGeneration({
+            user_id: req.user.id,
+            preferences,
+            healthProfile,
+            duration,
+            start_date: startDate,
+            end_date: endDate,
+            total_days: days,
+            meal_structure: mealStructure
+          });
+          
+          console.log('✅ Sequential generation completed');
+          console.log('📊 Generated meals count:', generationResult.meals.length);
+          
+          const expectedMealsPerDay = mealStructure.total_meals;
+          const actualMealsGenerated = generationResult.meals.reduce((sum, day) => sum + day.meals.length, 0);
+          
+          if (actualMealsGenerated < expectedMealsPerDay * days) {
+            console.log(`⚠️ Warning: Expected ${expectedMealsPerDay * days} meals, got ${actualMealsGenerated}`);
+            throw new Error('Insufficient meals generated by AI');
+          }
+          
+          let mealPlan;
+          
+          // FIXED: Update existing plan or create new one with proper versioning
+          if (isUpdatingExistingPlan) {
+            await existingPlan.update({
+              name: `AI-Generated ${duration === 'daily' ? 'Daily' : 'Weekly'} Plan - ${startDate.toLocaleDateString()}`,
+              duration,
+              start_date: startDate,
+              end_date: endDate,
+              version: currentVersion + 1,
+              meal_structure: mealStructure,
+              generation_prompts: generationResult.prompts_used,
+              nutritional_summary: {
+                average_calories: preferences.calorie_target || 2000,
+                average_protein: preferences.protein_target || 100,
+                average_carbs: preferences.carbs_target || 250,
+                average_fats: preferences.fats_target || 70
+              }
+            });
+            
+            mealPlan = existingPlan;
+            
+            await Meal.destroy({
+              where: { meal_plan_id: mealPlan.id }
+            });
+            
+            console.log(`♻️ Updated existing meal plan to version ${currentVersion + 1}`);
+          } else {
+            await MealPlan.update(
+              { is_active: false },
+              { where: { user_id: req.user.id, is_active: true } }
+            );
+            
+            mealPlan = await MealPlan.create({
+              user_id: req.user.id,
+              name: `AI-Generated ${duration === 'daily' ? 'Daily' : 'Weekly'} Plan - ${startDate.toLocaleDateString()}`,
+              duration,
+              start_date: startDate,
+              end_date: endDate,
+              version: 1,
+              is_active: true,
+              meal_structure: mealStructure,
+              generation_prompts: generationResult.prompts_used,
+              nutritional_summary: {
+                average_calories: preferences.calorie_target || 2000,
+                average_protein: preferences.protein_target || 100,
+                average_carbs: preferences.carbs_target || 250,
+                average_fats: preferences.fats_target || 70
+              }
+            });
+            
+            console.log('💾 Created new meal plan:', mealPlan.id);
+          }
+          
+          const createdMeals = [];
+          for (const dayData of generationResult.meals) {
+            for (const mealData of dayData.meals) {
+              const meal = await Meal.create({
+                meal_plan_id: mealPlan.id,
+                recipe_id: mealData.recipe_id,
+                meal_type: mealData.meal_type,
+                scheduled_time: mealData.scheduled_time,
+                day_of_week: new Date(mealData.scheduled_time).getDay(),
+                position: mealData.position,
+                nutritional_info: mealData.nutritional_info,
+                is_completed: false
+              });
+              createdMeals.push(meal);
+            }
+          }
+          
+          console.log(`✅ Created ${createdMeals.length} meals`);
+          
+          const completeMealPlan = await MealPlan.findByPk(mealPlan.id, {
+            include: [{
+              model: Meal,
+              as: 'meals',
+              include: [{
+                model: Recipe,
+                as: 'recipe'
+              }]
+            }]
+          });
+          
+          // FIXED: Only create version if meals were generated
+          if (createdMeals.length > 0) {
+            await createMealPlanVersion(
+              completeMealPlan, 
+              `AI-generated ${duration} plan - Version ${mealPlan.version}`
+            );
+          }
+          
+          console.log('🎉 AI Meal Plan Generation Complete!');
+          
+          return res.json({
+            success: true,
+            mealPlan: completeMealPlan,
+            mealsGenerated: createdMeals.length,
+            method: 'ai',
+            version: mealPlan.version,
+            ai_metadata: {
+              model: "gpt-3.5-turbo",
+              sequential_steps: generationResult.prompts_used.length,
+              generation_method: 'sequential_prompting'
+            }
+          });
+          
+        } catch (aiError) {
+          console.error('⚠️ AI generation failed:', aiError.message);
+          console.log('Falling back to standard generation...');
+        }
+      }
+    }
+    
+    // Standard generation (non-AI) - FIXED with versioning
+    const startDate = new Date(start_date);
+    startDate.setHours(0, 0, 0, 0);
+    
+    const days = duration === 'daily' ? 1 : 7;
+    const endDate = new Date(startDate);
+    endDate.setDate(endDate.getDate() + days - 1);
+
+    let mealPlan;
+    
+    if (isUpdatingExistingPlan) {
+      await existingPlan.update({
+        name: `${duration === 'daily' ? 'Daily' : 'Weekly'} Plan - ${startDate.toLocaleDateString()}`,
+        duration,
+        start_date: startDate,
+        end_date: endDate,
+        version: currentVersion + 1,
+        meal_structure: {
+          meals_per_day: preferences.meals_per_day,
+          snacks_per_day: preferences.snacks_per_day
+        },
+        nutritional_summary: {
+          average_calories: preferences.calorie_target,
+          average_protein: preferences.protein_target,
+          average_carbs: preferences.carbs_target,
+          average_fats: preferences.fats_target
+        }
+      });
+      
+      mealPlan = existingPlan;
+      
+      await Meal.destroy({
+        where: { meal_plan_id: mealPlan.id }
+      });
+      
+      console.log(`♻️ Updated existing meal plan to version ${currentVersion + 1}`);
+    } else {
       await MealPlan.update(
         { is_active: false },
         { where: { user_id: req.user.id, is_active: true } }
       );
+
+      mealPlan = await MealPlan.create({
+        user_id: req.user.id,
+        name: `${duration === 'daily' ? 'Daily' : 'Weekly'} Plan - ${startDate.toLocaleDateString()}`,
+        duration,
+        start_date: startDate,
+        end_date: endDate,
+        version: 1,
+        meal_structure: {
+          meals_per_day: preferences.meals_per_day,
+          snacks_per_day: preferences.snacks_per_day
+        },
+        nutritional_summary: {
+          average_calories: preferences.calorie_target,
+          average_protein: preferences.protein_target,
+          average_carbs: preferences.carbs_target,
+          average_fats: preferences.fats_target
+        },
+        is_active: true
+      });
+      
+      console.log('💾 Created new meal plan:', mealPlan.id);
     }
 
-    // Calculate end date
-    const startDate = new Date(start_date);
-    const endDate = new Date(startDate);
-    const days = duration === 'daily' ? 1 : 7;
-    endDate.setDate(endDate.getDate() + days);
-
-    // Use AI to generate meal plan with sequential prompting
-    console.log('Calling AI service for meal plan generation...');
+    const generatedMeals = [];
+    const usedRecipeIds = new Set();
     
-    const prompts_used = [];
-    const meal_structure = [];
-    const meals = [];
-
-    // STEP 1: Analyze user profile and define meal strategy
-    const strategyPrompt = `
-      Analyze this user profile and recommend a comprehensive meal planning strategy.
-      
-      Health Profile:
-      - Current Weight: ${healthProfile?.weight_kg || 70} kg
-      - Goal Type: ${healthProfile?.goal_type || 'maintenance'}
-      - Activity Target: ${healthProfile?.activity_target_days || 3} days/week
-      
-      Dietary Preferences:
-      - Dietary Restrictions: ${preferences.dietary_restrictions?.join(', ') || 'None'}
-      - Allergies: ${preferences.allergies?.join(', ') || 'None'}
-      - Disliked Ingredients: ${preferences.disliked_ingredients?.join(', ') || 'None'}
-      - Cuisine Preferences: ${preferences.cuisine_preferences?.join(', ') || 'Any'}
-      - Daily Calorie Target: ${preferences.calorie_target || 2000} kcal
-      - Macros: Protein ${preferences.protein_target}g, Carbs ${preferences.carbs_target}g, Fats ${preferences.fats_target}g
-      - Meals per Day: ${preferences.meals_per_day || 3}
-      - Snacks per Day: ${preferences.snacks_per_day || 2}
-      
-      Duration: ${duration}
-      
-      Provide a meal strategy in JSON format including:
-      {
-        "caloric_approach": "deficit/surplus/maintenance",
-        "daily_calories": number,
-        "macro_distribution": {
-          "protein_percentage": number,
-          "carbs_percentage": number,
-          "fats_percentage": number
-        },
-        "meal_timing": {
-          "breakfast": "percentage of daily calories",
-          "lunch": "percentage of daily calories",
-          "dinner": "percentage of daily calories",
-          "snacks": "percentage of daily calories"
-        },
-        "focus_nutrients": ["list of nutrients to prioritize"],
-        "cuisine_rotation": ["suggested cuisine types for variety"],
-        "special_considerations": ["any specific notes"]
-      }
-    `;
-
-    const strategyCompletion = await openAIClient.chat.completions.create({
-      model: "gpt-4-turbo",
-      messages: [
-        { 
-          role: "system", 
-          content: "You are an expert nutritionist and meal planning specialist. Provide strategic meal planning advice based on user health goals." 
-        },
-        { role: "user", content: strategyPrompt }
-      ],
-      response_format: { type: "json_object" },
-      temperature: 0.3
-    });
-
-    const strategy = JSON.parse(strategyCompletion.choices[0].message.content);
-    prompts_used.push({ step: 1, name: 'Strategy Analysis', result: strategy });
-
-    // STEP 2: Generate meal structure for each day
-    for (let dayIndex = 0; dayIndex < days; dayIndex++) {
+    for (let day = 0; day < days; day++) {
       const currentDate = new Date(startDate);
-      currentDate.setDate(currentDate.getDate() + dayIndex);
-      const dayName = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'][currentDate.getDay()];
-
-      const dayPrompt = `
-        Generate a detailed meal plan for ${dayName}, day ${dayIndex + 1} of ${days}.
-        
-        Strategy: ${JSON.stringify(strategy)}
-        Previous days meals (for variety): ${dayIndex > 0 ? JSON.stringify(meals.slice(0, dayIndex).map(m => m.title)) : 'None'}
-        
-        Create ${preferences.meals_per_day} meals and ${preferences.snacks_per_day} snacks.
-        
-        Requirements:
-        - Daily calories: ${preferences.calorie_target}
-        - Protein: ${preferences.protein_target}g, Carbs: ${preferences.carbs_target}g, Fats: ${preferences.fats_target}g
-        - Dietary restrictions: ${preferences.dietary_restrictions?.join(', ') || 'None'}
-        - Allergies: ${preferences.allergies?.join(', ') || 'None'}
-        - Avoid: ${preferences.disliked_ingredients?.join(', ') || 'None'}
-        - Preferred cuisines: ${preferences.cuisine_preferences?.join(', ') || 'Any'}
-        
-        Return JSON with exactly this structure:
-        {
-          "meals": [
-            {
-              "meal_type": "breakfast/lunch/dinner/snack",
-              "title": "Specific meal name",
-              "description": "Brief description",
-              "scheduled_time": "${currentDate.toISOString().split('T')[0]}T08:00:00Z",
-              "position": number,
-              "cuisine": "cuisine type",
-              "ingredients": ["ingredient1", "ingredient2"],
-              "nutritional_info": {
-                "calories": number,
-                "protein": number,
-                "carbs": number,
-                "fats": number,
-                "fiber": number,
-                "sugar": number
-              },
-              "preparation_time": number,
-              "difficulty": "easy/medium/hard"
-            }
-          ]
-        }
-        
-        IMPORTANT: 
-        - Create DIFFERENT meals from previous days for variety
-        - Ensure nutritional totals match daily targets
-        - Use realistic, commonly available ingredients
-        - Balance macro distribution across meals
-      `;
-
-      const dayCompletion = await openAIClient.chat.completions.create({
-        model: "gpt-4-turbo",
-        messages: [
-          { 
-            role: "system", 
-            content: "You are a professional nutritionist creating varied, balanced meal plans. Each day should have different meals for variety." 
-          },
-          { role: "user", content: dayPrompt }
-        ],
-        response_format: { type: "json_object" },
-        temperature: 0.8 // Higher temperature for more variety
-      });
-
-      const dayMeals = JSON.parse(dayCompletion.choices[0].message.content);
+      currentDate.setDate(currentDate.getDate() + day);
       
-      // Add day's meals to the overall structure
-      meal_structure.push({
-        date: currentDate.toISOString(),
-        day_name: dayName,
-        meals: dayMeals.meals
-      });
-
-      // Store meals for the meal plan
-      dayMeals.meals.forEach((meal, index) => {
-        meals.push({
-          ...meal,
-          day_of_week: currentDate.getDay(),
-          scheduled_time: meal.scheduled_time || `${currentDate.toISOString().split('T')[0]}T${8 + (index * 4)}:00:00Z`
-        });
-      });
-    }
-
-    prompts_used.push({ step: 2, name: 'Meal Structure Design', result: meal_structure });
-
-    // STEP 3: Create meal plan in database
-    const mealPlan = await MealPlan.create({
-      user_id: req.user.id,
-      name: `${duration === 'daily' ? 'Daily' : 'Weekly'} Meal Plan - ${startDate.toLocaleDateString()}`,
-      duration,
-      start_date: startDate,
-      end_date: endDate,
-      meal_structure: meal_structure,
-      generation_prompts: prompts_used,
-      is_active: true,
-      version: 1
-    });
-
-    // Create individual meal entries
-    const createdMeals = [];
-    for (const meal of meals) {
-      // Try to find existing recipe or create a placeholder
-      let recipe = await Recipe.findOne({
-        where: { 
-          title: { [Op.iLike]: `%${meal.title}%` },
-          meal: meal.meal_type
+      const mealDistribution = getMealDistribution(preferences.meals_per_day);
+      
+      for (const { type: mealType, time: mealHour } of mealDistribution) {
+        const mealTime = new Date(currentDate);
+        mealTime.setHours(mealHour, 0, 0, 0);
+        
+        const recipe = await findRecipeForMealType(
+          mealType, 
+          preferences, 
+          usedRecipeIds,
+          healthProfile
+        );
+        
+        if (recipe) {
+          console.log(`  ✓ ${mealType}: ${recipe.title}`);
+          const meal = await Meal.create({
+            meal_plan_id: mealPlan.id,
+            recipe_id: recipe.id,
+            meal_type: mealType,
+            scheduled_time: mealTime,
+            day_of_week: mealTime.getDay(),
+            position: generatedMeals.length,
+            nutritional_info: parseNutritionalInfo(recipe.nutritional_info),
+            is_completed: false
+          });
+          
+          generatedMeals.push(meal);
+          usedRecipeIds.add(recipe.id);
         }
-      });
-
-      if (!recipe) {
-        // Create a new recipe entry
-        recipe = await Recipe.create({
-          id: `generated_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`,
-          title: meal.title,
-          summary: meal.description,
-          cuisine: meal.cuisine || 'International',
-          meal: meal.meal_type,
-          servings: 1,
-          ingredients: meal.ingredients || [],
-          preparation: [`AI-generated recipe for ${meal.title}`],
-          time: meal.preparation_time || 30,
-          difficulty_level: meal.difficulty || 'medium',
-          dietary_tags: preferences.dietary_restrictions || [],
-          nutritional_info: meal.nutritional_info,
-          source: 'ai-generated',
-          rating: 0,
-          rating_count: 0
-        });
       }
-
-      const mealEntry = await Meal.create({
-        meal_plan_id: mealPlan.id,
-        recipe_id: recipe.id,
-        meal_type: meal.meal_type,
-        scheduled_time: new Date(meal.scheduled_time),
-        day_of_week: meal.day_of_week,
-        position: meal.position || 0,
-        nutritional_info: meal.nutritional_info
-      });
-
-      createdMeals.push(mealEntry);
+      
+      const snackTimes = [10, 15, 20];
+      for (let s = 0; s < preferences.snacks_per_day && s < 3; s++) {
+        const snackTime = new Date(currentDate);
+        snackTime.setHours(snackTimes[s], 0, 0, 0);
+        
+        const snackRecipe = await findRecipeForMealType(
+          'snack', 
+          preferences, 
+          usedRecipeIds,
+          healthProfile
+        );
+        
+        if (snackRecipe) {
+          const snack = await Meal.create({
+            meal_plan_id: mealPlan.id,
+            recipe_id: snackRecipe.id,
+            meal_type: 'snack',
+            scheduled_time: snackTime,
+            day_of_week: snackTime.getDay(),
+            position: generatedMeals.length,
+            nutritional_info: parseNutritionalInfo(snackRecipe.nutritional_info),
+            is_completed: false
+          });
+          
+          generatedMeals.push(snack);
+          usedRecipeIds.add(snackRecipe.id);
+        }
+      }
     }
 
-    // Calculate nutritional summary
-    const nutritionalSummary = {
-      daily_averages: {
-        calories: Math.round(meals.reduce((sum, m) => sum + (m.nutritional_info?.calories || 0), 0) / days),
-        protein: Math.round(meals.reduce((sum, m) => sum + (m.nutritional_info?.protein || 0), 0) / days),
-        carbs: Math.round(meals.reduce((sum, m) => sum + (m.nutritional_info?.carbs || 0), 0) / days),
-        fats: Math.round(meals.reduce((sum, m) => sum + (m.nutritional_info?.fats || 0), 0) / days)
-      },
-      total_meals: meals.length,
-      adherence_to_targets: {
-        calories: Math.round((nutritionalSummary?.daily_averages?.calories || 0) / preferences.calorie_target * 100),
-        protein: Math.round((nutritionalSummary?.daily_averages?.protein || 0) / preferences.protein_target * 100),
-        carbs: Math.round((nutritionalSummary?.daily_averages?.carbs || 0) / preferences.carbs_target * 100),
-        fats: Math.round((nutritionalSummary?.daily_averages?.fats || 0) / preferences.fats_target * 100)
-      }
-    };
+    console.log(`✅ Generated ${generatedMeals.length} meals`);
 
-    await mealPlan.update({ nutritional_summary: nutritionalSummary });
-
-    // Load complete meal plan with associations
     const completeMealPlan = await MealPlan.findByPk(mealPlan.id, {
       include: [{
         model: Meal,
@@ -572,29 +502,41 @@ exports.generateMealPlan = async (req, res) => {
       }]
     });
 
-    console.log('Meal plan generation completed successfully');
+    // FIXED: Only create version if meals were actually generated
+    if (generatedMeals.length > 0) {
+      await createMealPlanVersion(
+        completeMealPlan, 
+        `Standard ${duration} plan - Version ${mealPlan.version}`
+      );
+    } else {
+      console.log('⚠️ No meals generated, skipping version creation');
+    }
 
     res.json({
-      meal_plan: completeMealPlan,
-      nutritional_summary: nutritionalSummary,
-      generation_details: {
-        prompts_used: prompts_used.length,
-        total_meals: createdMeals.length,
-        days_planned: days
-      }
+      success: true,
+      mealPlan: completeMealPlan,
+      mealsGenerated: generatedMeals.length,
+      method: 'standard',
+      version: mealPlan.version,
+      warning: generatedMeals.length === 0 ? 'No recipes found matching your dietary restrictions. Please adjust your preferences or add recipes to the database.' : null
     });
+
   } catch (err) {
     console.error('Error generating meal plan:', err);
+    console.error('Stack:', err.stack);
     res.status(500).json({ 
       error: 'Failed to generate meal plan',
-      details: err.message 
+      details: err.message
     });
   }
 };
 
+/**
+ * Get meal plans
+ */
 exports.getMealPlans = async (req, res) => {
   try {
-    const { active_only = false } = req.query;
+    const { active_only } = req.query;
     
     const where = { user_id: req.user.id };
     if (active_only === 'true') {
@@ -603,17 +545,17 @@ exports.getMealPlans = async (req, res) => {
 
     const mealPlans = await MealPlan.findAll({
       where,
+      order: [['createdAt', 'DESC']],
       include: [{
         model: Meal,
         as: 'meals',
-        include: [{
-          model: Recipe,
+        include: [{ 
+          model: Recipe, 
           as: 'recipe'
         }]
-      }],
-      order: [['createdAt', 'DESC']]
+      }]
     });
-
+    
     res.json(mealPlans);
   } catch (err) {
     console.error('Error fetching meal plans:', err);
@@ -621,12 +563,877 @@ exports.getMealPlans = async (req, res) => {
   }
 };
 
-exports.getMealPlanById = async (req, res) => {
+/**
+ * Get meal plan versions
+ */
+exports.getPlanVersions = async (req, res) => {
   try {
+    const { id } = req.params;
+    
     const mealPlan = await MealPlan.findOne({
       where: { 
-        id: req.params.id,
+        id,
         user_id: req.user.id 
+      }
+    });
+    
+    if (!mealPlan) {
+      return res.status(404).json({ error: 'Meal plan not found' });
+    }
+    
+    const versions = await MealPlanVersion.findAll({
+      where: { meal_plan_id: id },
+      order: [['version', 'DESC']]
+    });
+    
+    res.json(versions);
+  } catch (err) {
+    console.error('Error fetching versions:', err);
+    res.status(500).json({ error: 'Failed to fetch versions' });
+  }
+};
+
+/**
+ * Restore meal plan version - FULLY FIXED (no duplicate version errors)
+ */
+exports.restoreMealPlanVersion = async (req, res) => {
+  let transaction;
+  
+  try {
+    const { planId, versionId } = req.params;
+    
+    transaction = await sequelize.transaction();
+    
+    const mealPlan = await MealPlan.findOne({
+      where: { 
+        id: planId,
+        user_id: req.user.id 
+      },
+      transaction
+    });
+    
+    if (!mealPlan) {
+      await transaction.rollback();
+      return res.status(404).json({ error: 'Meal plan not found' });
+    }
+    
+    const version = await MealPlanVersion.findByPk(versionId, { transaction });
+    
+    if (!version || version.meal_plan_id !== planId) {
+      await transaction.rollback();
+      return res.status(404).json({ error: 'Version not found' });
+    }
+    
+    // FIXED: Get the NEXT available version number to avoid duplicates
+    const highestVersion = await MealPlanVersion.findOne({
+      where: { meal_plan_id: planId },
+      order: [['version', 'DESC']],
+      transaction
+    });
+    
+    const nextVersionNumber = highestVersion ? highestVersion.version + 1 : 1;
+    
+    // Save current state with NEXT version number before restoring
+    const currentMeals = await Meal.findAll({
+      where: { meal_plan_id: planId },
+      include: [{ model: Recipe, as: 'recipe' }],
+      transaction
+    });
+    
+    await MealPlanVersion.create({
+      meal_plan_id: planId,
+      version: nextVersionNumber, // FIXED: Use next available version
+      data: {
+        name: mealPlan.name,
+        duration: mealPlan.duration,
+        start_date: mealPlan.start_date,
+        end_date: mealPlan.end_date,
+        meal_structure: mealPlan.meal_structure,
+        nutritional_summary: mealPlan.nutritional_summary,
+        meals: currentMeals.map(m => m.toJSON())
+      },
+      description: `Auto-saved before restoring to version ${version.version}`,
+      created_at: new Date()
+    }, { transaction });
+    
+    // Delete current meals
+    await Meal.destroy({
+      where: { meal_plan_id: planId },
+      transaction
+    });
+    
+    const versionData = version.data;
+    
+    // Restore meals from version
+    if (versionData.meals && Array.isArray(versionData.meals)) {
+      for (const mealData of versionData.meals) {
+        await Meal.create({
+          meal_plan_id: planId,
+          recipe_id: mealData.recipe_id,
+          meal_type: mealData.meal_type,
+          scheduled_time: mealData.scheduled_time,
+          day_of_week: mealData.day_of_week,
+          position: mealData.position,
+          nutritional_info: mealData.nutritional_info,
+          custom_meal: mealData.custom_meal,
+          is_completed: false
+        }, { transaction });
+      }
+    }
+    
+    // FIXED: Don't increment version again - we already saved with nextVersionNumber
+    await mealPlan.update({
+      name: versionData.name || mealPlan.name,
+      meal_structure: versionData.meal_structure || mealPlan.meal_structure,
+      nutritional_summary: versionData.nutritional_summary || mealPlan.nutritional_summary
+      // Removed version increment to prevent conflicts
+    }, { transaction });
+    
+    await transaction.commit();
+    
+    const updatedPlan = await MealPlan.findByPk(planId, {
+      include: [{
+        model: Meal,
+        as: 'meals',
+        include: [{
+          model: Recipe,
+          as: 'recipe'
+        }]
+      }]
+    });
+    
+    res.json({
+      success: true,
+      mealPlan: updatedPlan,
+      message: `Restored to version ${version.version}`
+    });
+    
+  } catch (err) {
+    if (transaction) {
+      try {
+        await transaction.rollback();
+      } catch (rollbackError) {
+        console.error('Error rolling back transaction:', rollbackError);
+      }
+    }
+    console.error('Error restoring version:', err);
+    res.status(500).json({ 
+      error: 'Failed to restore version',
+      details: err.message 
+    });
+  }
+};
+
+/**
+ * Swap meals
+ */
+exports.swapMeals = async (req, res) => {
+  let transaction;
+  
+  try {
+    const { meal1_id, meal2_id } = req.body;
+    
+    transaction = await sequelize.transaction();
+    
+    const [meal1, meal2] = await Promise.all([
+      Meal.findByPk(meal1_id, { transaction }),
+      Meal.findByPk(meal2_id, { transaction })
+    ]);
+    
+    if (!meal1 || !meal2) {
+      if (transaction) await transaction.rollback();
+      return res.status(404).json({ error: 'One or both meals not found' });
+    }
+    
+    const [plan1, plan2] = await Promise.all([
+      MealPlan.findByPk(meal1.meal_plan_id, { transaction }),
+      MealPlan.findByPk(meal2.meal_plan_id, { transaction })
+    ]);
+    
+    if (!plan1 || !plan2) {
+      if (transaction) await transaction.rollback();
+      return res.status(404).json({ error: 'Meal plan not found' });
+    }
+    
+    if (plan1.user_id !== req.user.id || plan2.user_id !== req.user.id) {
+      if (transaction) await transaction.rollback();
+      return res.status(403).json({ error: 'Unauthorized' });
+    }
+    
+    if (plan1.id === plan2.id) {
+      await createMealPlanVersion(plan1, 'Before meal swap', transaction);
+    }
+    
+    const temp = {
+      recipe_id: meal1.recipe_id,
+      nutritional_info: meal1.nutritional_info,
+      custom_meal: meal1.custom_meal
+    };
+    
+    await meal1.update({
+      recipe_id: meal2.recipe_id,
+      nutritional_info: meal2.nutritional_info,
+      custom_meal: meal2.custom_meal
+    }, { transaction });
+    
+    await meal2.update({
+      recipe_id: temp.recipe_id,
+      nutritional_info: temp.nutritional_info,
+      custom_meal: temp.custom_meal
+    }, { transaction });
+    
+    await transaction.commit();
+    
+    const updatedPlan = await MealPlan.findByPk(plan1.id, {
+      include: [{
+        model: Meal,
+        as: 'meals',
+        include: [{
+          model: Recipe,
+          as: 'recipe'
+        }]
+      }]
+    });
+    
+    res.json({ 
+      success: true, 
+      message: 'Meals swapped successfully',
+      mealPlan: updatedPlan
+    });
+    
+  } catch (err) {
+    if (transaction) {
+      try {
+        await transaction.rollback();
+      } catch (rollbackError) {
+        console.error('Rollback error:', rollbackError);
+      }
+    }
+    console.error('Error swapping meals:', err);
+    res.status(500).json({ 
+      error: 'Failed to swap meals',
+      details: err.message 
+    });
+  }
+};
+
+/**
+ * Add custom meal - FIXED to return complete meal plan and validate dates
+ */
+exports.addCustomMeal = async (req, res) => {
+  try {
+    const { 
+      meal_plan_id,
+      custom_meal_data,
+      meal_type,
+      scheduled_time
+    } = req.body;
+    
+    const mealPlan = await MealPlan.findOne({
+      where: { 
+        id: meal_plan_id,
+        user_id: req.user.id 
+      }
+    });
+    
+    if (!mealPlan) {
+      return res.status(404).json({ error: 'Meal plan not found' });
+    }
+    
+    // FIXED: Validate that scheduled_time is within meal plan date range
+    const scheduledDate = new Date(scheduled_time);
+    const planStartDate = new Date(mealPlan.start_date);
+    const planEndDate = new Date(mealPlan.end_date);
+    
+    // Normalize dates to compare just the date part (ignore time)
+    scheduledDate.setHours(0, 0, 0, 0);
+    planStartDate.setHours(0, 0, 0, 0);
+    planEndDate.setHours(0, 0, 0, 0);
+    
+    if (scheduledDate < planStartDate || scheduledDate > planEndDate) {
+      return res.status(400).json({ 
+        error: 'Custom meal date is outside meal plan range',
+        details: {
+          scheduled_date: scheduledDate.toISOString().split('T')[0],
+          plan_start: planStartDate.toISOString().split('T')[0],
+          plan_end: planEndDate.toISOString().split('T')[0],
+          plan_duration: mealPlan.duration,
+          suggestion: mealPlan.duration === 'daily' 
+            ? 'Please regenerate a weekly meal plan or schedule the meal for today.'
+            : 'Please schedule the meal within the current meal plan dates.'
+        }
+      });
+    }
+    
+    await createMealPlanVersion(mealPlan, 'Before adding custom meal');
+    
+    const meal = await Meal.create({
+      meal_plan_id,
+      recipe_id: null,
+      custom_meal: custom_meal_data,
+      meal_type,
+      scheduled_time: new Date(scheduled_time),
+      day_of_week: new Date(scheduled_time).getDay(),
+      position: 999,
+      nutritional_info: custom_meal_data.nutritional_info || {
+        calories: 0,
+        protein: 0,
+        carbs: 0,
+        fats: 0
+      },
+      is_completed: false
+    });
+    
+    // FIXED: Return the complete updated meal plan like swapMeals does
+    const updatedMealPlan = await MealPlan.findByPk(meal_plan_id, {
+      include: [{
+        model: Meal,
+        as: 'meals',
+        include: [{
+          model: Recipe,
+          as: 'recipe'
+        }]
+      }]
+    });
+    
+    res.json({ 
+      success: true, 
+      meal,
+      mealPlan: updatedMealPlan  // FIXED: Return complete plan
+    });
+    
+  } catch (err) {
+    console.error('Error adding custom meal:', err);
+    res.status(500).json({ error: 'Failed to add custom meal' });
+  }
+};
+
+/**
+ * Search recipes
+ */
+exports.searchRecipes = async (req, res) => {
+  try {
+    const { query, meal_type, dietary_tags, max_calories, limit = 20 } = req.query;
+    const where = {};
+    
+    if (query) {
+      where[Op.or] = [
+        { title: { [Op.iLike]: `%${query}%` } },
+        { cuisine: { [Op.iLike]: `%${query}%` } },
+        { summary: { [Op.iLike]: `%${query}%` } }
+      ];
+    }
+    
+    if (meal_type) {
+      where.meal = meal_type;
+    }
+    
+    if (dietary_tags) {
+      const tags = Array.isArray(dietary_tags) ? dietary_tags : dietary_tags.split(',');
+      where.dietary_tags = { [Op.contains]: tags };
+    }
+    
+    if (max_calories) {
+      where[sequelize.literal(`(nutritional_info->>'calories')::int`)] = {
+        [Op.lte]: parseInt(max_calories)
+      };
+    }
+    
+    const recipes = await Recipe.findAll({
+      where,
+      limit: parseInt(limit),
+      order: [['rating', 'DESC']]
+    });
+    
+    res.json(recipes);
+  } catch (err) {
+    console.error('Error searching recipes:', err);
+    res.status(500).json({ error: 'Failed to search recipes' });
+  }
+};
+
+/**
+ * Get recipe by ID
+ */
+exports.getRecipeById = async (req, res) => {
+  try {
+    const recipe = await Recipe.findByPk(req.params.id);
+    
+    if (!recipe) {
+      return res.status(404).json({ error: 'Recipe not found' });
+    }
+    
+    res.json(recipe);
+  } catch (err) {
+    console.error('Error fetching recipe:', err);
+    res.status(500).json({ error: 'Failed to fetch recipe' });
+  }
+};
+
+/**
+ * Substitute ingredients
+ */
+exports.substituteIngredients = async (req, res) => {
+  try {
+    const { recipe_id, ingredient_name, dietary_restrictions, allergies } = req.body;
+    
+    const recipe = await Recipe.findByPk(recipe_id);
+    if (!recipe) {
+      return res.status(404).json({ error: 'Recipe not found' });
+    }
+    
+    if (ragService) {
+      try {
+        const substitutes = await ragService.findIngredientSubstitutes(
+          ingredient_name,
+          dietary_restrictions || [],
+          allergies || []
+        );
+        
+        if (substitutes && substitutes.length > 0) {
+          return res.json({ 
+            substitutes,
+            method: 'rag_based'
+          });
+        }
+      } catch (error) {
+        console.log('RAG service failed, using fallback');
+      }
+    }
+    
+    const commonSubs = {
+      'butter': [
+        { name: 'coconut oil', ratio: '1:1', notes: 'Use for baking and cooking' },
+        { name: 'olive oil', ratio: '3/4:1', notes: 'Best for savory dishes' }
+      ],
+      'milk': [
+        { name: 'almond milk', ratio: '1:1', notes: 'Lower calorie option' },
+        { name: 'oat milk', ratio: '1:1', notes: 'Creamier texture' }
+      ],
+      'eggs': [
+        { name: 'flax eggs', ratio: '1:1', notes: '1 tbsp ground flax + 3 tbsp water per egg' },
+        { name: 'applesauce', ratio: '1/4 cup:1 egg', notes: 'For baking' }
+      ],
+      'flour': [
+        { name: 'almond flour', ratio: '1:1', notes: 'Gluten-free, adds moisture' },
+        { name: 'coconut flour', ratio: '1/4:1', notes: 'Very absorbent' }
+      ],
+      'sugar': [
+        { name: 'honey', ratio: '3/4:1', notes: 'Natural sweetener' },
+        { name: 'stevia', ratio: '1 tsp:1 cup', notes: 'Zero calorie' }
+      ]
+    };
+    
+    const lowerIngredient = ingredient_name.toLowerCase().trim();
+    let substitutes = [];
+    
+    for (const [key, subs] of Object.entries(commonSubs)) {
+      if (lowerIngredient.includes(key) || key.includes(lowerIngredient)) {
+        substitutes = subs;
+        break;
+      }
+    }
+    
+    if (substitutes.length === 0) {
+      substitutes = [{
+        name: 'No specific substitute found',
+        ratio: 'varies',
+        notes: `Try searching online for "${ingredient_name} substitute"`
+      }];
+    }
+    
+    res.json({ 
+      substitutes,
+      method: 'fallback',
+      ingredient_searched: ingredient_name
+    });
+    
+  } catch (err) {
+    console.error('Error finding substitutes:', err);
+    res.status(500).json({ error: 'Failed to find substitutes' });
+  }
+};
+
+/**
+ * Adjust portions
+ */
+exports.adjustPortions = async (req, res) => {
+  try {
+    const { recipe_id, new_servings } = req.body;
+    
+    const recipe = await Recipe.findByPk(recipe_id);
+    if (!recipe) {
+      return res.status(404).json({ error: 'Recipe not found' });
+    }
+    
+    const original_servings = recipe.servings;
+    const ratio = new_servings / original_servings;
+    
+    const adjustedIngredients = recipe.ingredients.map(ing => ({
+      ...ing,
+      quantity: Math.round(ing.quantity * ratio * 10) / 10
+    }));
+    
+    const adjustedNutrition = {
+      calories: Math.round(recipe.nutritional_info.calories * ratio),
+      protein: Math.round(recipe.nutritional_info.protein * ratio),
+      carbs: Math.round(recipe.nutritional_info.carbs * ratio),
+      fats: Math.round(recipe.nutritional_info.fats * ratio)
+    };
+    
+    res.json({
+      original_servings,
+      new_servings,
+      ratio,
+      adjusted_ingredients: adjustedIngredients,
+      adjusted_nutrition: adjustedNutrition,
+      adjusted_time: recipe.time
+    });
+    
+  } catch (err) {
+    console.error('Error adjusting portions:', err);
+    res.status(500).json({ error: 'Failed to adjust portions' });
+  }
+};
+
+/**
+ * Update meal
+ */
+exports.updateMeal = async (req, res) => {
+  try {
+    const meal = await Meal.findByPk(req.params.id);
+    
+    if (!meal) {
+      return res.status(404).json({ error: 'Meal not found' });
+    }
+    
+    await meal.update(req.body);
+    
+    const updatedMeal = await Meal.findByPk(meal.id, {
+      include: [{ model: Recipe, as: 'recipe' }]
+    });
+    
+    res.json(updatedMeal);
+  } catch (err) {
+    console.error('Error updating meal:', err);
+    res.status(500).json({ error: 'Failed to update meal' });
+  }
+};
+
+/**
+ * Generate alternatives
+ */
+exports.generateAlternatives = async (req, res) => {
+  try {
+    const meal = await Meal.findByPk(req.params.id);
+    
+    if (!meal) {
+      return res.status(404).json({ error: 'Meal not found' });
+    }
+    
+    const mealPlan = await MealPlan.findByPk(meal.meal_plan_id);
+    const preferences = await DietaryPreferences.findOne({
+      where: { user_id: mealPlan.user_id }
+    });
+    
+    const whereClause = {
+      meal: meal.meal_type,
+      id: { [Op.ne]: meal.recipe_id }
+    };
+    
+    let alternatives;
+    
+    if (preferences?.dietary_restrictions?.length > 0) {
+      const orConditions = preferences.dietary_restrictions.map(tag => ({
+        dietary_tags: { [Op.contains]: [tag] }
+      }));
+      
+      alternatives = await Recipe.findAll({
+        where: {
+          ...whereClause,
+          [Op.or]: orConditions
+        },
+        limit: 5,
+        order: [['rating', 'DESC']]
+      });
+    }
+    
+    if (!alternatives || alternatives.length === 0) {
+      alternatives = await Recipe.findAll({
+        where: whereClause,
+        limit: 5,
+        order: [['rating', 'DESC']]
+      });
+    }
+    
+    res.json({ alternatives });
+  } catch (err) {
+    console.error('Error generating alternatives:', err);
+    res.status(500).json({ error: 'Failed to generate alternatives' });
+  }
+};
+
+/**
+ * Regenerate meal
+ */
+exports.regenerateMeal = async (req, res) => {
+  try {
+    const meal = await Meal.findByPk(req.params.id);
+    
+    if (!meal) {
+      return res.status(404).json({ error: 'Meal not found' });
+    }
+    
+    const mealPlan = await MealPlan.findByPk(meal.meal_plan_id);
+    const preferences = await DietaryPreferences.findOne({
+      where: { user_id: mealPlan.user_id }
+    });
+    const healthProfile = await HealthProfile.findOne({
+      where: { user_id: mealPlan.user_id }
+    });
+    
+    const usedRecipeIds = new Set([meal.recipe_id]);
+    const newRecipe = await findRecipeForMealType(
+      meal.meal_type,
+      preferences,
+      usedRecipeIds,
+      healthProfile
+    );
+    
+    if (!newRecipe) {
+      return res.status(404).json({ error: 'No alternative recipe found' });
+    }
+    
+    await meal.update({
+      recipe_id: newRecipe.id,
+      nutritional_info: parseNutritionalInfo(newRecipe.nutritional_info)
+    });
+    
+    const updatedMeal = await Meal.findByPk(meal.id, {
+      include: [{ model: Recipe, as: 'recipe' }]
+    });
+    
+    res.json({
+      success: true,
+      meal: updatedMeal
+    });
+  } catch (err) {
+    console.error('Error regenerating meal:', err);
+    res.status(500).json({ error: 'Failed to regenerate meal' });
+  }
+};
+
+/**
+ * Generate shopping list
+ */
+exports.generateShoppingList = async (req, res) => {
+  try {
+    const { meal_plan_id } = req.body;
+    
+    const mealPlan = await MealPlan.findOne({
+      where: { 
+        id: meal_plan_id,
+        user_id: req.user.id 
+      },
+      include: [{
+        model: Meal,
+        as: 'meals',
+        include: [{ 
+          model: Recipe, 
+          as: 'recipe'
+        }]
+      }]
+    });
+
+    if (!mealPlan) {
+      return res.status(404).json({ error: 'Meal plan not found' });
+    }
+
+    const ingredientMap = new Map();
+    
+    for (const meal of mealPlan.meals || []) {
+      let ingredients = [];
+      
+      if (meal.recipe?.ingredients) {
+        try {
+          ingredients = typeof meal.recipe.ingredients === 'string'
+            ? JSON.parse(meal.recipe.ingredients)
+            : meal.recipe.ingredients;
+        } catch (e) {
+          console.error('Parse error:', e);
+        }
+      }
+      
+      for (const ing of ingredients) {
+        if (!ing.name) continue;
+        
+        const key = ing.name.toLowerCase();
+        
+        if (ingredientMap.has(key)) {
+          const existing = ingredientMap.get(key);
+          existing.quantity += parseFloat(ing.quantity) || 0;
+        } else {
+          ingredientMap.set(key, {
+            name: ing.name,
+            quantity: parseFloat(ing.quantity) || 0,
+            unit: ing.unit || 'units',
+            category: categorizeIngredient(ing.name),
+            checked: false
+          });
+        }
+      }
+    }
+
+    const items = Array.from(ingredientMap.values());
+    const categorizedItems = {};
+    
+    for (const item of items) {
+      if (!categorizedItems[item.category]) {
+        categorizedItems[item.category] = [];
+      }
+      categorizedItems[item.category].push(item);
+    }
+    
+    res.json({
+      id: `temp-${Date.now()}`,
+      meal_plan_id,
+      name: `Shopping List - ${mealPlan.name}`,
+      items,
+      categorized_items: categorizedItems,
+      total_items: items.length
+    });
+    
+  } catch (err) {
+    console.error('Error generating shopping list:', err);
+    res.status(500).json({ error: 'Failed to generate shopping list' });
+  }
+};
+
+/**
+ * Get daily nutrition
+ */
+exports.getDailyNutrition = async (req, res) => {
+  try {
+    const { date } = req.params;
+    const targetDate = new Date(date);
+    targetDate.setHours(0, 0, 0, 0);
+    const nextDay = new Date(targetDate);
+    nextDay.setDate(nextDay.getDate() + 1);
+    
+    const mealPlans = await MealPlan.findAll({
+      where: { 
+        user_id: req.user.id,
+        is_active: true
+      },
+      attributes: ['id']
+    });
+
+    if (!mealPlans.length) {
+      return res.json({
+        date: date,
+        totals: { calories: 0, protein: 0, carbs: 0, fats: 0 },
+        targets: {
+          calories: 2000,
+          protein: 100,
+          carbs: 250,
+          fats: 70
+        },
+        meals: [],
+        adherence: { calories: 0, protein: 0, carbs: 0, fats: 0 }
+      });
+    }
+
+    const meals = await Meal.findAll({
+      where: {
+        meal_plan_id: { 
+          [Op.in]: mealPlans.map(mp => mp.id) 
+        },
+        scheduled_time: {
+          [Op.gte]: targetDate,
+          [Op.lt]: nextDay
+        }
+      },
+      include: [{
+        model: Recipe,
+        as: 'recipe'
+      }]
+    });
+    
+    let totalNutrition = {
+      calories: 0,
+      protein: 0,
+      carbs: 0,
+      fats: 0
+    };
+    
+    const mealBreakdown = [];
+    
+    for (const meal of meals) {
+      let nutrition = parseNutritionalInfo(
+        meal.nutritional_info || meal.recipe?.nutritional_info
+      );
+      
+      if (nutrition) {
+        totalNutrition.calories += nutrition.calories || 0;
+        totalNutrition.protein += nutrition.protein || 0;
+        totalNutrition.carbs += nutrition.carbs || 0;
+        totalNutrition.fats += nutrition.fats || 0;
+        
+        mealBreakdown.push({
+          meal_type: meal.meal_type,
+          recipe_name: meal.recipe?.title || 'Custom meal',
+          nutrition,
+          scheduled_time: meal.scheduled_time
+        });
+      }
+    }
+    
+    const preferences = await DietaryPreferences.findOne({
+      where: { user_id: req.user.id }
+    });
+    
+    const targets = {
+      calories: preferences?.calorie_target || 2000,
+      protein: preferences?.protein_target || 100,
+      carbs: preferences?.carbs_target || 250,
+      fats: preferences?.fats_target || 70
+    };
+    
+    res.json({
+      date: date,
+      totals: totalNutrition,
+      targets,
+      meals: mealBreakdown,
+      adherence: {
+        calories: targets.calories > 0 ? Math.round((totalNutrition.calories / targets.calories) * 100) : 0,
+        protein: targets.protein > 0 ? Math.round((totalNutrition.protein / targets.protein) * 100) : 0,
+        carbs: targets.carbs > 0 ? Math.round((totalNutrition.carbs / targets.carbs) * 100) : 0,
+        fats: targets.fats > 0 ? Math.round((totalNutrition.fats / targets.fats) * 100) : 0
+      }
+    });
+  } catch (err) {
+    console.error('Error fetching daily nutrition:', err);
+    res.status(500).json({ error: 'Failed to fetch nutrition data' });
+  }
+};
+
+/**
+ * Generate nutritional insights
+ */
+exports.generateNutritionalInsights = async (req, res) => {
+  try {
+    const { date_range = 7 } = req.query;
+    
+    const endDate = new Date();
+    const startDate = new Date();
+    startDate.setDate(startDate.getDate() - date_range);
+    
+    const mealPlans = await MealPlan.findAll({
+      where: {
+        user_id: req.user.id,
+        start_date: {
+          [Op.between]: [startDate, endDate]
+        }
       },
       include: [{
         model: Meal,
@@ -637,515 +1444,600 @@ exports.getMealPlanById = async (req, res) => {
         }]
       }]
     });
-
-    if (!mealPlan) {
-      return res.status(404).json({ error: 'Meal plan not found' });
-    }
-
-    res.json(mealPlan);
-  } catch (err) {
-    console.error('Error fetching meal plan:', err);
-    res.status(500).json({ error: 'Failed to fetch meal plan' });
-  }
-};
-
-exports.deleteMealPlan = async (req, res) => {
-  try {
-    const result = await MealPlan.destroy({
-      where: { 
-        id: req.params.id,
-        user_id: req.user.id 
-      }
+    
+    let totalNutrition = {
+      calories: 0,
+      protein: 0,
+      carbs: 0,
+      fats: 0,
+      meal_count: 0
+    };
+    
+    mealPlans.forEach(plan => {
+      plan.meals.forEach(meal => {
+        const nutrition = parseNutritionalInfo(meal.nutritional_info || meal.recipe?.nutritional_info);
+        if (nutrition) {
+          totalNutrition.calories += nutrition.calories || 0;
+          totalNutrition.protein += nutrition.protein || 0;
+          totalNutrition.carbs += nutrition.carbs || 0;
+          totalNutrition.fats += nutrition.fats || 0;
+          totalNutrition.meal_count++;
+        }
+      });
     });
-
-    if (result === 0) {
-      return res.status(404).json({ error: 'Meal plan not found' });
-    }
-
-    res.json({ message: 'Meal plan deleted successfully' });
+    
+    res.json({
+      date_range,
+      nutritional_summary: totalNutrition,
+      daily_averages: totalNutrition.meal_count > 0 ? {
+        calories: Math.round(totalNutrition.calories / date_range),
+        protein: Math.round(totalNutrition.protein / date_range),
+        carbs: Math.round(totalNutrition.carbs / date_range),
+        fats: Math.round(totalNutrition.fats / date_range)
+      } : null
+    });
   } catch (err) {
-    console.error('Error deleting meal plan:', err);
-    res.status(500).json({ error: 'Failed to delete meal plan' });
+    console.error('Error generating insights:', err);
+    res.status(500).json({ error: 'Failed to generate insights' });
   }
 };
 
 /**
- * Meal Plan Versioning
+ * Generate custom recipe using AI - FIXED with more variety
  */
-exports.createMealPlanVersion = async (req, res) => {
+exports.generateCustomRecipe = async (req, res) => {
   try {
-    const { id } = req.params;
-    const { description } = req.body;
-
-    const mealPlan = await MealPlan.findOne({
-      where: { id, user_id: req.user.id },
-      include: [{
-        model: Meal,
-        as: 'meals'
-      }]
+    const { preferences, meal_type, cuisine, dietary_restrictions } = req.body;
+    
+    if (!openAIClient) {
+      return res.status(503).json({ 
+        error: 'AI service not configured. Please set OPENAI_API_KEY in environment.' 
+      });
+    }
+    
+    const recipeData = await exports.generateCustomRecipeInternal({
+      meal_type,
+      cuisine,
+      dietary_restrictions,
+      preferences
     });
+    
+    if (!recipeData) {
+      return res.status(500).json({ error: 'Failed to generate recipe' });
+    }
+    
+    const recipe = await Recipe.create({
+      ...recipeData,
+      id: uuidv4(),
+      source: 'ai_generated',
+      rating: 4.0,
+      rating_count: 0
+    });
+    
+    res.json({
+      success: true,
+      recipe,
+      ai_metadata: {
+        model: "gpt-3.5-turbo",
+        generation_type: ragService ? 'rag_augmented' : 'direct'
+      }
+    });
+    
+  } catch (error) {
+    console.error('Error generating AI recipe:', error);
+    res.status(500).json({ 
+      error: 'Failed to generate recipe',
+      details: error.message 
+    });
+  }
+};
 
+/**
+ * Internal function to generate recipe with AI - FIXED for variety and user preferences
+ */
+exports.generateCustomRecipeInternal = async ({ meal_type, cuisine, dietary_restrictions, preferences }) => {
+  if (!openAIClient) {
+    console.error('OpenAI client not available');
+    return null;
+  }
+  
+  try {
+    // FIXED: Add variety through randomization
+    const diverseCuisines = ['Italian', 'Mexican', 'Thai', 'Japanese', 'Indian', 'Greek', 'French', 'Korean', 'Vietnamese', 'Middle Eastern', 'Spanish', 'Moroccan'];
+    const cookingMethods = ['grilled', 'roasted', 'steamed', 'sautéed', 'baked', 'stir-fried', 'braised', 'poached', 'pan-seared', 'sous vide'];
+    const proteinTypes = ['chicken', 'fish', 'tofu', 'tempeh', 'beans', 'lentils', 'eggs', 'shrimp', 'salmon', 'turkey', 'chickpeas', 'seitan'];
+    const vegetables = ['broccoli', 'spinach', 'bell peppers', 'tomatoes', 'eggplant', 'cauliflower', 'asparagus', 'mushrooms', 'bok choy', 'kale'];
+    
+    // FIXED: Priority order for cuisine selection:
+    // 1. User's cuisine preferences (randomly select from their list)
+    // 2. Explicitly requested cuisine parameter
+    // 3. Fallback to diverse cuisines list
+    let randomCuisine;
+    if (preferences?.cuisine_preferences && preferences.cuisine_preferences.length > 0) {
+      // Randomly select from user's preferred cuisines
+      randomCuisine = preferences.cuisine_preferences[
+        Math.floor(Math.random() * preferences.cuisine_preferences.length)
+      ];
+      console.log(`🍳 Selected cuisine from user preferences: ${randomCuisine}`);
+    } else if (cuisine) {
+      // Use explicitly requested cuisine
+      randomCuisine = cuisine;
+      console.log(`🍳 Using requested cuisine: ${randomCuisine}`);
+    } else {
+      // Fallback to diverse cuisines
+      randomCuisine = diverseCuisines[Math.floor(Math.random() * diverseCuisines.length)];
+      console.log(`🍳 Using random diverse cuisine: ${randomCuisine}`);
+    }
+    
+    const randomMethod = cookingMethods[Math.floor(Math.random() * cookingMethods.length)];
+    const randomProtein = proteinTypes[Math.floor(Math.random() * proteinTypes.length)];
+    const randomVegetable = vegetables[Math.floor(Math.random() * vegetables.length)];
+    
+    // FIXED: Filter proteins based on dietary restrictions
+    let filteredProteinTypes = [...proteinTypes];
+    if (dietary_restrictions || preferences?.dietary_restrictions) {
+      const restrictions = dietary_restrictions || preferences?.dietary_restrictions || [];
+      
+      if (restrictions.includes('vegan')) {
+        filteredProteinTypes = ['tofu', 'tempeh', 'beans', 'lentils', 'chickpeas', 'seitan'];
+      } else if (restrictions.includes('vegetarian')) {
+        filteredProteinTypes = ['tofu', 'tempeh', 'beans', 'lentils', 'eggs', 'chickpeas', 'seitan'];
+      } else if (restrictions.includes('pescatarian')) {
+        filteredProteinTypes = ['fish', 'shrimp', 'salmon', 'tofu', 'tempeh', 'beans', 'lentils', 'eggs'];
+      }
+    }
+    
+    const finalProtein = filteredProteinTypes[Math.floor(Math.random() * filteredProteinTypes.length)];
+    
+    console.log(`🎲 Recipe generation params: ${randomCuisine} | ${randomMethod} | ${finalProtein} | ${randomVegetable}`);
+    
+    // Use RAG if available
+    let fewShotExamples = [];
+    if (ragService) {
+      try {
+        const retrievedRecipes = await ragService.retrieveRelevantRecipes(
+          { meal_type, cuisine: randomCuisine },
+          preferences || { dietary_restrictions },
+          2
+        );
+        
+        fewShotExamples = retrievedRecipes.map(r => ({
+          title: r.recipe.title,
+          cooking_method: 'varied'
+        }));
+      } catch (ragError) {
+        console.log('RAG retrieval failed, continuing without examples');
+      }
+    }
+    
+    const systemPrompt = `You are an innovative chef who creates diverse, creative recipes from various cuisines. Avoid repetitive dishes. Each recipe should be unique with varied cooking methods, ingredients, and flavor profiles. NEVER create generic stir-fries unless specifically requested.
+
+Return ONLY valid JSON matching this exact structure:
+{
+  "title": "Creative and specific dish name (NOT generic like 'X Stir-Fry')",
+  "cuisine": "${randomCuisine}",
+  "meal": "${meal_type}",
+  "servings": 2,
+  "ingredients": [{"name": "Ingredient", "quantity": "100", "unit": "grams"}],
+  "summary": "Engaging 2-sentence description",
+  "time": 30,
+  "difficulty_level": "easy",
+  "dietary_tags": ["tag1"],
+  "nutritional_info": {"calories": 400, "protein": 25, "carbs": 40, "fats": 15},
+  "preparation": ["Step 1 with details", "Step 2 with details"],
+  "img": "/images/recipe.jpg"
+}`;
+    
+    const userPrompt = `Create a unique and creative ${meal_type} recipe with these STRICT requirements:
+
+- Cuisine: ${randomCuisine}
+- Cooking method: ${randomMethod} (use this method, NOT stir-frying)
+- Main protein/base: ${finalProtein}
+- Feature vegetable: ${randomVegetable}
+- Dietary restrictions: ${(dietary_restrictions || preferences?.dietary_restrictions || []).join(', ') || 'none'}
+- Must be DIFFERENT from typical stir-fries or basic preparations
+- Include 6-10 diverse ingredients
+- Use interesting spices and flavor combinations specific to ${randomCuisine}
+- Total calories: ${meal_type === 'snack' ? '150-250' : '300-500'}
+
+CREATIVE GUIDELINES:
+- Avoid generic dish names like "X Stir-Fry" or "Simple X"
+- Use interesting cooking techniques specific to ${randomCuisine} cuisine
+- Combine unexpected ingredients that complement each other
+- Include fresh herbs and aromatic elements
+- Make it restaurant-quality, not basic home cooking
+${fewShotExamples.length > 0 ? `- Be different from: ${fewShotExamples.map(e => e.title).join(', ')}` : ''}
+
+The recipe MUST use ${randomMethod} as the primary cooking method and feature ${randomVegetable}.`;
+    
+    const completion = await openAIClient.chat.completions.create({
+      model: "gpt-3.5-turbo",
+      messages: [
+        { role: "system", content: systemPrompt },
+        { role: "user", content: userPrompt }
+      ],
+      temperature: 0.9,
+      top_p: 0.95,
+      max_tokens: 1500,
+      response_format: { type: "json_object" }
+    });
+    
+    const generatedRecipe = JSON.parse(completion.choices[0].message.content);
+    return generatedRecipe;
+    
+  } catch (error) {
+    console.error('Error in recipe generation:', error);
+    return null;
+  }
+};
+
+
+/**
+ * Clear all version history for a meal plan
+ */
+exports.clearMealPlanVersions = async (req, res) => {
+  try {
+    const { planId } = req.params;
+    
+    // Verify the meal plan belongs to the user
+    const mealPlan = await MealPlan.findOne({
+      where: { 
+        id: planId,
+        user_id: req.user.id 
+      }
+    });
+    
     if (!mealPlan) {
       return res.status(404).json({ error: 'Meal plan not found' });
     }
+    
+    // Delete all versions for this meal plan
+    const deletedCount = await MealPlanVersion.destroy({
+      where: { meal_plan_id: planId }
+    });
+    
+    console.log(`🗑️ Cleared ${deletedCount} versions for meal plan ${planId}`);
+    
+    res.json({
+      success: true,
+      message: `Cleared ${deletedCount} version${deletedCount !== 1 ? 's' : ''}`,
+      deletedCount
+    });
+    
+  } catch (err) {
+    console.error('Error clearing version history:', err);
+    res.status(500).json({ 
+      error: 'Failed to clear version history',
+      details: err.message 
+    });
+  }
+};
 
-    // Create version snapshot
-    const snapshot = {
-      version: mealPlan.version,
+// ==================== HELPER FUNCTIONS ====================
+
+async function createMealPlanVersion(mealPlan, description, transaction = null) {
+  if (!MealPlanVersion) {
+    console.log('MealPlanVersion model not available');
+    return;
+  }
+  
+  try {
+    // FIXED: Always get the highest existing version to avoid duplicates
+    const highestVersion = await MealPlanVersion.findOne({
+      where: { meal_plan_id: mealPlan.id },
+      order: [['version', 'DESC']],
+      transaction
+    });
+    
+    const nextVersion = highestVersion ? highestVersion.version + 1 : 1;
+    
+    const meals = await Meal.findAll({
+      where: { meal_plan_id: mealPlan.id },
+      include: [{ model: Recipe, as: 'recipe' }],
+      transaction
+    });
+    
+    const versionData = {
+      name: mealPlan.name,
+      duration: mealPlan.duration,
+      start_date: mealPlan.start_date,
+      end_date: mealPlan.end_date,
       meal_structure: mealPlan.meal_structure,
       nutritional_summary: mealPlan.nutritional_summary,
-      meals: mealPlan.meals.map(m => ({
+      meals: meals.map(m => ({
         recipe_id: m.recipe_id,
         meal_type: m.meal_type,
         scheduled_time: m.scheduled_time,
-        nutritional_info: m.nutritional_info
-      })),
-      created_at: new Date(),
-      description
+        day_of_week: m.day_of_week,
+        position: m.position,
+        nutritional_info: m.nutritional_info,
+        custom_meal: m.custom_meal,
+        is_completed: m.is_completed
+      }))
     };
-
-    // Store version (you might want to create a separate table for this)
-    // For now, we'll store in the meal plan's metadata
-    const versions = mealPlan.generation_prompts?.versions || [];
-    versions.push(snapshot);
     
-    await mealPlan.update({
-      generation_prompts: {
-        ...mealPlan.generation_prompts,
-        versions
+    await MealPlanVersion.create({
+      meal_plan_id: mealPlan.id,
+      version: nextVersion,
+      data: versionData,
+      description,
+      created_at: new Date()
+    }, { transaction });
+    
+    console.log(`✅ Created version ${nextVersion} for meal plan ${mealPlan.id}`);
+    
+  } catch (error) {
+    console.error('Error creating meal plan version:', error);
+    // Don't throw - versioning failure shouldn't break the main operation
+  }
+}
+
+async function findRecipeForMealType(mealType, preferences, usedRecipeIds, healthProfile) {
+  try {
+    const where = {
+      meal: mealType
+    };
+    
+    if (usedRecipeIds && usedRecipeIds.size > 0) {
+      where.id = { [Op.notIn]: Array.from(usedRecipeIds) };
+    }
+    
+    const andConditions = [];
+    
+    if (preferences?.dietary_restrictions?.length > 0) {
+      const dietaryConditions = [];
+      
+      preferences.dietary_restrictions.forEach(restriction => {
+        const lowerRestriction = restriction.toLowerCase();
+        
+        switch(lowerRestriction) {
+          case 'vegan':
+            dietaryConditions.push(
+              sequelize.literal(`dietary_tags @> '"vegan"'::jsonb`)
+            );
+            break;
+            
+          case 'vegetarian':
+            dietaryConditions.push(
+              sequelize.literal(`(dietary_tags @> '"vegetarian"'::jsonb OR dietary_tags @> '"vegan"'::jsonb)`)
+            );
+            break;
+            
+          case 'pescatarian':
+            dietaryConditions.push(
+              sequelize.literal(`(
+                (
+                  dietary_tags @> '"pescatarian"'::jsonb
+                  OR dietary_tags @> '"vegetarian"'::jsonb
+                  OR dietary_tags @> '"vegan"'::jsonb
+                  OR LOWER(title) LIKE '%fish%'
+                  OR LOWER(title) LIKE '%salmon%'
+                  OR LOWER(title) LIKE '%tuna%'
+                  OR LOWER(title) LIKE '%shrimp%'
+                  OR LOWER(title) LIKE '%crab%'
+                  OR LOWER(title) LIKE '%lobster%'
+                  OR LOWER(title) LIKE '%seafood%'
+                )
+                AND NOT (
+                  LOWER(title) LIKE '%chicken%'
+                  OR LOWER(title) LIKE '%beef%'
+                  OR LOWER(title) LIKE '%pork%'
+                  OR LOWER(title) LIKE '%bacon%'
+                  OR LOWER(title) LIKE '%turkey%'
+                  OR LOWER(title) LIKE '%lamb%'
+                  OR LOWER(title) LIKE '%sausage%'
+                  OR LOWER(title) LIKE '%ham%'
+                  OR LOWER(title) LIKE '%steak%'
+                  OR LOWER(title) LIKE '%ribs%'
+                  OR LOWER(title) LIKE '%meatball%'
+                  OR LOWER(title) LIKE '%pulled pork%'
+                  OR LOWER(title) LIKE '%carnitas%'
+                  OR LOWER(title) LIKE '%bbq%'
+                  OR LOWER(title) LIKE '%buffalo%'
+                  OR LOWER(title) LIKE '%philly%'
+                )
+              )`)
+            );
+            break;
+            
+          case 'gluten-free':
+            dietaryConditions.push(
+              sequelize.literal(`dietary_tags @> '"gluten-free"'::jsonb`)
+            );
+            break;
+            
+          case 'dairy-free':
+            dietaryConditions.push(
+              sequelize.literal(`dietary_tags @> '"dairy-free"'::jsonb`)
+            );
+            break;
+            
+          case 'keto':
+            dietaryConditions.push(
+              sequelize.literal(`(dietary_tags @> '"keto"'::jsonb AND (nutritional_info->>'carbs')::float < 20)`)
+            );
+            break;
+            
+          case 'paleo':
+            dietaryConditions.push(
+              sequelize.literal(`dietary_tags @> '"paleo"'::jsonb`)
+            );
+            break;
+            
+          case 'low-carb':
+            dietaryConditions.push(
+              sequelize.literal(`(nutritional_info->>'carbs')::float < 30`)
+            );
+            break;
+        }
+      });
+      
+      if (dietaryConditions.length > 0) {
+        andConditions.push(sequelize.literal(`(${dietaryConditions.map(c => c.val).join(' OR ')})`));
       }
-    });
-
-    res.json({ message: 'Version created successfully', version: snapshot });
-  } catch (err) {
-    console.error('Error creating version:', err);
-    res.status(500).json({ error: 'Failed to create version' });
-  }
-};
-
-exports.getMealPlanVersions = async (req, res) => {
-  try {
-    const { id } = req.params;
-
-    const mealPlan = await MealPlan.findOne({
-      where: { id, user_id: req.user.id }
-    });
-
-    if (!mealPlan) {
-      return res.status(404).json({ error: 'Meal plan not found' });
     }
-
-    const versions = mealPlan.generation_prompts?.versions || [];
-    res.json(versions);
-  } catch (err) {
-    console.error('Error fetching versions:', err);
-    res.status(500).json({ error: 'Failed to fetch versions' });
-  }
-};
-
-exports.restoreMealPlanVersion = async (req, res) => {
-  try {
-    const { id, version } = req.params;
-
-    const mealPlan = await MealPlan.findOne({
-      where: { id, user_id: req.user.id }
-    });
-
-    if (!mealPlan) {
-      return res.status(404).json({ error: 'Meal plan not found' });
-    }
-
-    const versions = mealPlan.generation_prompts?.versions || [];
-    const snapshot = versions.find(v => v.version === parseInt(version));
-
-    if (!snapshot) {
-      return res.status(404).json({ error: 'Version not found' });
-    }
-
-    // Delete current meals
-    await Meal.destroy({ where: { meal_plan_id: id } });
     
-    // Recreate meals from snapshot
-    if (snapshot.meals) {
-      for (const meal of snapshot.meals) {
-        await Meal.create({
-          ...meal,
-          meal_plan_id: id
+    if (preferences?.allergies?.length > 0) {
+      const allergyMap = {
+        'peanuts': ['peanut', 'groundnut'],
+        'tree-nuts': ['almond', 'walnut', 'cashew', 'pecan'],
+        'milk': ['milk', 'cream', 'butter', 'cheese', 'yogurt'],
+        'eggs': ['egg', 'mayonnaise'],
+        'soy': ['soy', 'tofu'],
+        'wheat': ['wheat', 'flour', 'bread', 'pasta'],
+        'fish': ['fish', 'salmon', 'tuna'],
+        'shellfish': ['shrimp', 'crab', 'lobster']
+      };
+      
+      preferences.allergies.forEach(allergy => {
+        const patterns = allergyMap[allergy.toLowerCase()] || [allergy];
+        patterns.forEach(pattern => {
+          andConditions.push(
+            sequelize.literal(`NOT (LOWER(title) LIKE '%${pattern}%' OR LOWER(ingredients::text) LIKE '%${pattern}%')`)
+          );
         });
-      }
+      });
     }
-
-    // Update meal plan
-    await mealPlan.update({
-      meal_structure: snapshot.meal_structure,
-      nutritional_summary: snapshot.nutritional_summary,
-      version: mealPlan.version + 1
-    });
-
-    res.json({ message: 'Version restored successfully' });
-  } catch (err) {
-    console.error('Error restoring version:', err);
-    res.status(500).json({ error: 'Failed to restore version' });
-  }
-};
-
-/**
- * Individual Meal Management
- */
-exports.updateMeal = async (req, res) => {
-  try {
-    const { meal_id } = req.params;
-    const updates = req.body;
-
-    const meal = await Meal.findByPk(meal_id, {
-      include: [{
-        model: MealPlan,
-        as: 'meal_plan'
-      }]
-    });
-
-    if (!meal) {
-      return res.status(404).json({ error: 'Meal not found' });
+    
+    if (andConditions.length > 0) {
+      where[Op.and] = andConditions;
     }
-
-    if (meal.meal_plan.user_id !== req.user.id) {
-      return res.status(403).json({ error: 'Unauthorized' });
-    }
-
-    await meal.update(updates);
-    res.json(meal);
-  } catch (err) {
-    console.error('Error updating meal:', err);
-    res.status(500).json({ error: 'Failed to update meal' });
-  }
-};
-
-exports.swapMeals = async (req, res) => {
-  try {
-    const { meal1_id, meal2_id } = req.body;
-
-    const [meal1, meal2] = await Promise.all([
-      Meal.findByPk(meal1_id, {
-        include: [{ model: MealPlan, as: 'meal_plan' }]
-      }),
-      Meal.findByPk(meal2_id, {
-        include: [{ model: MealPlan, as: 'meal_plan' }]
-      })
-    ]);
-
-    if (!meal1 || !meal2) {
-      return res.status(404).json({ error: 'One or both meals not found' });
-    }
-
-    // Verify user owns both meal plans
-    if (meal1.meal_plan.user_id !== req.user.id || meal2.meal_plan.user_id !== req.user.id) {
-      return res.status(403).json({ error: 'Unauthorized' });
-    }
-
-    // Swap the meals
-    const temp = {
-      recipe_id: meal1.recipe_id,
-      custom_meal: meal1.custom_meal,
-      nutritional_info: meal1.nutritional_info
-    };
-
-    await meal1.update({
-      recipe_id: meal2.recipe_id,
-      custom_meal: meal2.custom_meal,
-      nutritional_info: meal2.nutritional_info
-    });
-
-    await meal2.update({
-      recipe_id: temp.recipe_id,
-      custom_meal: temp.custom_meal,
-      nutritional_info: temp.nutritional_info
-    });
-
-    res.json({ message: 'Meals swapped successfully' });
-  } catch (err) {
-    console.error('Error swapping meals:', err);
-    res.status(500).json({ error: 'Failed to swap meals' });
-  }
-};
-
-exports.markMealComplete = async (req, res) => {
-  try {
-    const { meal_id } = req.params;
-
-    const meal = await Meal.findByPk(meal_id, {
-      include: [{
-        model: MealPlan,
-        as: 'meal_plan'
-      }]
-    });
-
-    if (!meal) {
-      return res.status(404).json({ error: 'Meal not found' });
-    }
-
-    if (meal.meal_plan.user_id !== req.user.id) {
-      return res.status(403).json({ error: 'Unauthorized' });
-    }
-
-    await meal.update({ is_completed: !meal.is_completed });
-    res.json(meal);
-  } catch (err) {
-    console.error('Error marking meal complete:', err);
-    res.status(500).json({ error: 'Failed to update meal' });
-  }
-};
-
-exports.regenerateMeal = async (req, res) => {
-  try {
-    const { meal_id } = req.params;
-
-    const meal = await Meal.findByPk(meal_id, {
-      include: [{
-        model: MealPlan,
-        as: 'meal_plan'
-      }]
-    });
-
-    if (!meal) {
-      return res.status(404).json({ error: 'Meal not found' });
-    }
-
-    if (meal.meal_plan.user_id !== req.user.id) {
-      return res.status(403).json({ error: 'Unauthorized' });
-    }
-
-    // Get user preferences
-    const preferences = await DietaryPreferences.findOne({
-      where: { user_id: req.user.id }
-    });
-
-    // Generate a new meal using AI
-    const prompt = `
-      Generate a replacement ${meal.meal_type} meal.
+    
+    let targetRecipes = [];
+    
+    if (preferences?.cuisine_preferences?.length > 0) {
+      const cuisineRecipes = await Recipe.findAll({
+        where: {
+          ...where,
+          cuisine: { [Op.in]: preferences.cuisine_preferences }
+        },
+        order: sequelize.random(),
+        limit: 10
+      });
       
-      Requirements:
-      - Dietary restrictions: ${preferences?.dietary_restrictions?.join(', ') || 'None'}
-      - Allergies: ${preferences?.allergies?.join(', ') || 'None'}
-      - Avoid: ${preferences?.disliked_ingredients?.join(', ') || 'None'}
-      - Target calories: ${Math.round((preferences?.calorie_target || 2000) / (preferences?.meals_per_day || 3))}
-      
-      Return JSON:
-      {
-        "title": "meal name",
-        "description": "brief description",
-        "nutritional_info": {
-          "calories": number,
-          "protein": number,
-          "carbs": number,
-          "fats": number
-        }
+      if (cuisineRecipes.length > 0) {
+        targetRecipes = cuisineRecipes;
       }
-    `;
-
-    const completion = await openAIClient.chat.completions.create({
-      model: "gpt-4-turbo",
-      messages: [
-        { role: "system", content: "You are a nutritionist creating a replacement meal." },
-        { role: "user", content: prompt }
-      ],
-      response_format: { type: "json_object" },
-      temperature: 0.8
-    });
-
-    const newMeal = JSON.parse(completion.choices[0].message.content);
-
-    // Create or find recipe
-    let recipe = await Recipe.findOne({
-      where: { title: { [Op.iLike]: `%${newMeal.title}%` } }
-    });
-
-    if (!recipe) {
-      recipe = await Recipe.create({
-        id: `regenerated_${Date.now()}`,
-        title: newMeal.title,
-        summary: newMeal.description,
-        meal: meal.meal_type,
-        nutritional_info: newMeal.nutritional_info,
-        source: 'ai-generated',
-        dietary_tags: preferences?.dietary_restrictions || [],
-        servings: 1,
-        time: 30,
-        difficulty_level: 'medium',
-        ingredients: [],
-        preparation: [],
-        rating: 0,
-        rating_count: 0
+    }
+    
+    if (targetRecipes.length === 0) {
+      targetRecipes = await Recipe.findAll({
+        where,
+        order: sequelize.random(),
+        limit: 20
       });
     }
-
-    await meal.update({
-      recipe_id: recipe.id,
-      nutritional_info: newMeal.nutritional_info
-    });
-
-    const updatedMeal = await Meal.findByPk(meal_id, {
-      include: [{ model: Recipe, as: 'recipe' }]
-    });
-
-    res.json(updatedMeal);
-  } catch (err) {
-    console.error('Error regenerating meal:', err);
-    res.status(500).json({ error: 'Failed to regenerate meal' });
-  }
-};
-
-/**
- * Shopping List Controllers
- */
-exports.generateShoppingList = async (req, res) => {
-  try {
-    const { meal_plan_id, meal_ids } = req.body;
-
-    let meals;
     
-    if (meal_plan_id) {
-      // Get all meals from the meal plan
-      meals = await Meal.findAll({
-        where: { meal_plan_id },
-        include: [{
-          model: Recipe,
-          as: 'recipe'
-        }]
-      });
-    } else if (meal_ids && meal_ids.length > 0) {
-      // Get specific meals
-      meals = await Meal.findAll({
-        where: { id: meal_ids },
-        include: [{
-          model: Recipe,
-          as: 'recipe'
-        }]
-      });
-    } else {
-      return res.status(400).json({ error: 'Please provide meal_plan_id or meal_ids' });
+    if (targetRecipes.length === 0) {
+      console.log(`❌ No recipes found for ${mealType} with dietary restrictions: ${preferences?.dietary_restrictions}`);
+      return null;
     }
-
-    // Aggregate ingredients
-    const ingredientMap = new Map();
     
-    for (const meal of meals) {
-      if (meal.recipe && meal.recipe.ingredients) {
-        for (const ingredient of meal.recipe.ingredients) {
-          const key = ingredient.name?.toLowerCase() || ingredient;
-          
-          if (ingredientMap.has(key)) {
-            const existing = ingredientMap.get(key);
-            existing.quantity += (ingredient.quantity || 1);
-          } else {
-            ingredientMap.set(key, {
-              name: ingredient.name || ingredient,
-              quantity: ingredient.quantity || 1,
-              unit: ingredient.unit || 'unit',
-              category: categorizeIngredient(ingredient.name || ingredient)
-            });
-          }
-        }
-      }
-    }
-
-    // Convert to array and categorize
-    const items = Array.from(ingredientMap.values());
-    const categorizedItems = {};
+    return targetRecipes.length > 0 ? selectBestRecipe(targetRecipes, preferences, healthProfile) : null;
     
-    for (const item of items) {
-      if (!categorizedItems[item.category]) {
-        categorizedItems[item.category] = [];
-      }
-      categorizedItems[item.category].push(item);
-    }
-
-    // Create shopping list
-    const shoppingList = await ShoppingList.create({
-      user_id: req.user.id,
-      name: `Shopping List - ${new Date().toLocaleDateString()}`,
-      meal_plan_id,
-      items: items
-    });
-
-    res.json({
-      shopping_list: shoppingList,
-      categorized_items: categorizedItems
-    });
-  } catch (err) {
-    console.error('Error generating shopping list:', err);
-    res.status(500).json({ error: 'Failed to generate shopping list' });
+  } catch (error) {
+    console.error('Error finding recipe:', error);
+    return null;
   }
-};
+}
 
-exports.getShoppingLists = async (req, res) => {
-  try {
-    const shoppingLists = await ShoppingList.findAll({
-      where: { user_id: req.user.id },
-      order: [['createdAt', 'DESC']]
-    });
-
-    res.json(shoppingLists);
-  } catch (err) {
-    console.error('Error fetching shopping lists:', err);
-    res.status(500).json({ error: 'Failed to fetch shopping lists' });
-  }
-};
-
-exports.updateShoppingList = async (req, res) => {
-  try {
-    const { id } = req.params;
-    const { items } = req.body;
-
-    const shoppingList = await ShoppingList.findOne({
-      where: { id, user_id: req.user.id }
-    });
-    
-    if (!shoppingList) {
-      return res.status(404).json({ error: 'Shopping list not found' });
-    }
-
-    await shoppingList.update({ items });
-    res.json(shoppingList);
-  } catch (err) {
-    console.error('Error updating shopping list:', err);
-    res.status(500).json({ error: 'Failed to update shopping list' });
-  }
-};
-
-exports.deleteShoppingList = async (req, res) => {
-  try {
-    const result = await ShoppingList.destroy({
-      where: { 
-        id: req.params.id,
-        user_id: req.user.id 
-      }
-    });
-
-    if (result === 0) {
-      return res.status(404).json({ error: 'Shopping list not found' });
-    }
-
-    res.json({ message: 'Shopping list deleted successfully' });
-  } catch (err) {
-    console.error('Error deleting shopping list:', err);
-    res.status(500).json({ error: 'Failed to delete shopping list' });
-  }
-};
-
-/**
- * Helper function to categorize ingredients
- */
-function categorizeIngredient(ingredient) {
-  const name = ingredient.toLowerCase();
+function selectBestRecipe(recipes, preferences, healthProfile) {
+  if (!recipes || recipes.length === 0) return null;
+  if (recipes.length === 1) return recipes[0];
   
-  if (/milk|cheese|yogurt|butter|cream/.test(name)) return 'Dairy';
-  if (/chicken|beef|pork|fish|salmon|tuna|shrimp/.test(name)) return 'Meat & Seafood';
-  if (/apple|banana|orange|berry|grape|mango/.test(name)) return 'Fruits';
-  if (/carrot|broccoli|spinach|tomato|onion|pepper/.test(name)) return 'Vegetables';
-  if (/bread|rice|pasta|flour|cereal/.test(name)) return 'Grains';
-  if (/oil|sauce|spice|salt|pepper|sugar/.test(name)) return 'Pantry';
+  const targetCalories = preferences?.calorie_target || 2000;
+  const targetProtein = preferences?.protein_target || 100;
+  const mealsPerDay = preferences?.meals_per_day || 3;
+  const perMealCalories = targetCalories / mealsPerDay;
+  const perMealProtein = targetProtein / mealsPerDay;
   
-  return 'Other';
+  let bestRecipe = recipes[0];
+  let bestScore = -1;
+  
+  recipes.forEach(recipe => {
+    const nutrition = parseNutritionalInfo(recipe.nutritional_info);
+    if (!nutrition) return;
+    
+    const calorieScore = 100 - Math.abs(nutrition.calories - perMealCalories) / perMealCalories * 100;
+    const proteinScore = 100 - Math.abs(nutrition.protein - perMealProtein) / perMealProtein * 100;
+    
+    const totalScore = (calorieScore + proteinScore) / 2;
+    
+    if (totalScore > bestScore) {
+      bestScore = totalScore;
+      bestRecipe = recipe;
+    }
+  });
+  
+  return bestRecipe;
+}
+
+function getMealDistribution(mealsPerDay) {
+  const distributions = {
+    2: [
+      { type: 'breakfast', time: 9 },
+      { type: 'dinner', time: 18 }
+    ],
+    3: [
+      { type: 'breakfast', time: 8 },
+      { type: 'lunch', time: 12 },
+      { type: 'dinner', time: 18 }
+    ],
+    4: [
+      { type: 'breakfast', time: 7 },
+      { type: 'breakfast', time: 10 },
+      { type: 'lunch', time: 14 },
+      { type: 'dinner', time: 19 }
+    ],
+    5: [
+      { type: 'breakfast', time: 7 },
+      { type: 'breakfast', time: 10 },
+      { type: 'lunch', time: 13 },
+      { type: 'lunch', time: 16 },
+      { type: 'dinner', time: 19 }
+    ]
+  };
+  
+  return distributions[mealsPerDay] || distributions[3];
+}
+
+function parseNutritionalInfo(info) {
+  if (!info) return null;
+  if (typeof info === 'string') {
+    try {
+      return JSON.parse(info);
+    } catch {
+      return null;
+    }
+  }
+  return info;
+}
+
+function categorizeIngredient(name) {
+  const lowerName = name.toLowerCase();
+  
+  if (/chicken|beef|pork|fish|salmon|tuna|turkey|lamb|shrimp|tofu|eggs?/.test(lowerName)) {
+    return 'proteins';
+  }
+  if (/milk|cheese|yogurt|butter|cream/.test(lowerName)) {
+    return 'dairy';
+  }
+  if (/apple|banana|orange|berry|fruit|lemon/.test(lowerName)) {
+    return 'fruits';
+  }
+  if (/lettuce|tomato|onion|pepper|carrot|broccoli|spinach|vegetable/.test(lowerName)) {
+    return 'vegetables';
+  }
+  if (/bread|pasta|rice|flour|cereal|oats|quinoa/.test(lowerName)) {
+    return 'grains';
+  }
+  if (/oil|vinegar|salt|pepper|spice|sauce|sugar/.test(lowerName)) {
+    return 'pantry';
+  }
+  if (/almond|walnut|cashew|peanut|nut/.test(lowerName)) {
+    return 'nuts';
+  }
+  return 'other';
 }
 
 module.exports = exports;

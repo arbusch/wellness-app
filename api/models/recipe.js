@@ -80,7 +80,7 @@ module.exports = (sequelize, DataTypes) => {
       defaultValue: 'medium',
     },
     dietary_tags: {
-      type:  DataTypes.JSONB,
+      type:  DataTypes.JSON,
       allowNull: false,
       defaultValue: [],
     },
@@ -95,10 +95,12 @@ module.exports = (sequelize, DataTypes) => {
       type: DataTypes.JSONB,
     },
     nutritional_info: {
-      type: DataTypes.JSONB,
+      type: DataTypes.JSON,
+      defaultValue: {}
     },
     embedding: {
-      type: DataTypes.ARRAY(DataTypes.FLOAT),
+      type: DataTypes.TEXT,
+      allowNull: true
     },
     rating: {
       type: DataTypes.FLOAT,

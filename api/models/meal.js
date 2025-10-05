@@ -36,7 +36,7 @@ module.exports = (sequelize, DataTypes) => {
       type: DataTypes.STRING,
       allowNull: false,
       validate: {
-        isIn: [['breakfast', 'lunch', 'dinner', 'snack']]
+        isIn: [['breakfast', 'brunch', 'lunch', 'dinner', 'snack', 'appetizer', 'dessert']]
       }
     },
     scheduled_time: {

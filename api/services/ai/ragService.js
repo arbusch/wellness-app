@@ -1,278 +1,425 @@
 // api/services/ai/ragService.js
-const { Recipe, Ingredient, Sequelize } = require('../../models');
+// FIXED - Added missing searchRecipesWithRAG export
+
+const { Recipe, Ingredient, sequelize } = require('../../models');
 const { Op } = require('sequelize');
-const openAIClient = require('./openAIclient');
 
-/**
- * RAG Service for Recipe Retrieval and Generation
- * Implements vector similarity search and augmented generation
- */
+class RAGService {
+  constructor() {
+    this.embeddingCache = new Map();
+  }
 
-/**
- * Generate embedding for text using OpenAI
- * Updated to use text-embedding-3-small which is more widely available
- */
-async function generateEmbedding(text) {
-  try {
-    const response = await openAIClient.embeddings.create({
-      model: "text-embedding-3-small", // Updated model - more widely available
-      input: text,
-    });
+  /**
+   * Generate embeddings for recipe (simplified vector representation)
+   */
+  generateEmbedding(recipe) {
+    const features = [];
     
-    return response.data[0].embedding;
-  } catch (error) {
-    console.error('Error generating embedding:', error);
-    // Return null to fallback to non-vector search
-    return null;
-  }
-}
-
-/**
- * Calculate cosine similarity between two vectors
- */
-function cosineSimilarity(vec1, vec2) {
-  if (!vec1 || !vec2 || vec1.length !== vec2.length) return 0;
-  
-  let dotProduct = 0;
-  let norm1 = 0;
-  let norm2 = 0;
-  
-  for (let i = 0; i < vec1.length; i++) {
-    dotProduct += vec1[i] * vec2[i];
-    norm1 += vec1[i] * vec1[i];
-    norm2 += vec2[i] * vec2[i];
-  }
-  
-  return dotProduct / (Math.sqrt(norm1) * Math.sqrt(norm2));
-}
-
-/**
- * Find similar recipes using RAG with graceful fallback
- */
-async function findSimilarRecipesRAG({
-  meal_type,
-  cuisine,
-  calorie_range,
-  dietary_restrictions,
-  avoid_ingredients,
-  limit = 5
-}) {
-  // Build where clause for database query
-  const whereClause = {};
-  
-  if (meal_type) {
-    whereClause.meal = meal_type;
-  }
-  
-  if (cuisine) {
-    whereClause.cuisine = cuisine;
-  }
-  
-  if (dietary_restrictions?.length > 0) {
-    whereClause.dietary_tags = {
-      [Op.contains]: dietary_restrictions
-    };
-  }
-  
-  if (calorie_range) {
-    // Use PostgreSQL CAST for JSONB field
-    whereClause[Op.and] = [
-      ...(whereClause[Op.and] || []),
-      {
-        [Op.and]: [
-          { 
-            [`nutritional_info.calories`]: { 
-              [Op.ne]: null 
-            }
-          }
-        ]
-      }
+    const allDietaryTags = [
+      'vegan', 'vegetarian', 'pescatarian', 'gluten-free', 'dairy-free',
+      'keto', 'paleo', 'whole30', 'low-carb', 'low-fat', 'mediterranean',
+      'diabetic-friendly', 'low-sodium', 'high-protein'
     ];
     
-    // Add calorie range check using raw SQL for JSONB
-    whereClause[Op.and].push(
-      Sequelize.literal(`CAST(("nutritional_info"->>'calories') AS DOUBLE PRECISION) BETWEEN ${calorie_range.min} AND ${calorie_range.max}`)
-    );
-  }
-  
-  // Try to use vector search if available
-  let queryEmbedding = null;
-  const searchText = `${meal_type} ${cuisine || ''} ${dietary_restrictions?.join(' ') || ''}`.trim();
-  
-  try {
-    queryEmbedding = await generateEmbedding(searchText);
-  } catch (error) {
-    console.log('Falling back to non-vector search due to embedding error');
-  }
-  
-  // Get candidate recipes
-  const candidates = await Recipe.findAll({
-    where: whereClause,
-    limit: queryEmbedding ? limit * 3 : limit // Get more candidates if we'll rank by similarity
-  });
-  
-  // If we have embeddings and candidates, rank by similarity
-  if (queryEmbedding && candidates.length > 0 && candidates.some(r => r.embedding)) {
-    const rankedCandidates = candidates
-      .map(recipe => ({
-        recipe,
-        similarity: recipe.embedding && recipe.embedding.length === queryEmbedding.length
-          ? cosineSimilarity(queryEmbedding, recipe.embedding) 
-          : 0
-      }))
-      .sort((a, b) => b.similarity - a.similarity)
-      .slice(0, limit);
+    allDietaryTags.forEach(tag => {
+      const hasDietaryTag = recipe.dietary_tags?.includes(tag) ? 1 : 0;
+      features.push(hasDietaryTag);
+    });
     
-    // Filter out recipes with avoided ingredients
-    if (avoid_ingredients?.length > 0) {
-      return rankedCandidates
-        .filter(({ recipe }) => {
-          const ingredientNames = recipe.ingredients.map(i => i.name?.toLowerCase() || '');
-          return !avoid_ingredients.some(avoided => 
-            ingredientNames.some(name => name.includes(avoided.toLowerCase()))
-          );
-        })
-        .map(({ recipe }) => recipe);
+    const nutrition = typeof recipe.nutritional_info === 'string' 
+      ? JSON.parse(recipe.nutritional_info) 
+      : recipe.nutritional_info;
+    
+    features.push(nutrition.calories / 1000);
+    features.push(nutrition.protein / 100);
+    features.push(nutrition.carbs / 100);
+    features.push(nutrition.fats / 100);
+    
+    const cuisines = ['American', 'Italian', 'Mexican', 'Asian', 'Mediterranean', 
+                     'Indian', 'Thai', 'Japanese', 'French', 'Greek'];
+    cuisines.forEach(cuisine => {
+      features.push(recipe.cuisine === cuisine ? 1 : 0);
+    });
+    
+    const mealTypes = ['breakfast', 'lunch', 'dinner', 'snack'];
+    mealTypes.forEach(meal => {
+      features.push(recipe.meal === meal ? 1 : 0);
+    });
+    
+    return features;
+  }
+
+  /**
+   * Calculate cosine similarity between two vectors
+   */
+  cosineSimilarity(vec1, vec2) {
+    if (vec1.length !== vec2.length) return 0;
+    
+    let dotProduct = 0;
+    let norm1 = 0;
+    let norm2 = 0;
+    
+    for (let i = 0; i < vec1.length; i++) {
+      dotProduct += vec1[i] * vec2[i];
+      norm1 += vec1[i] * vec1[i];
+      norm2 += vec2[i] * vec2[i];
     }
     
-    return rankedCandidates.map(({ recipe }) => recipe);
+    if (norm1 === 0 || norm2 === 0) return 0;
+    return dotProduct / (Math.sqrt(norm1) * Math.sqrt(norm2));
   }
-  
-  // Fallback to non-vector search
-  if (avoid_ingredients?.length > 0) {
-    return candidates.filter(recipe => {
-      const ingredientNames = recipe.ingredients.map(i => i.name?.toLowerCase() || '');
-      return !avoid_ingredients.some(avoided => 
-        ingredientNames.some(name => name.includes(avoided.toLowerCase()))
-      );
-    }).slice(0, limit);
-  }
-  
-  return candidates.slice(0, limit);
-}
 
-/**
- * Augment prompt with retrieved recipes
- */
-function augmentPromptWithRecipes(basePrompt, retrievedRecipes) {
-  if (!retrievedRecipes || retrievedRecipes.length === 0) {
-    return basePrompt;
-  }
-  
-  let augmentedPrompt = basePrompt + '\n\nHere are some similar successful recipes for reference:\n\n';
-  
-  retrievedRecipes.forEach((recipe, index) => {
-    augmentedPrompt += `Recipe ${index + 1}: ${recipe.title}\n`;
-    augmentedPrompt += `- Cuisine: ${recipe.cuisine}\n`;
-    augmentedPrompt += `- Calories: ${recipe.nutritional_info?.calories || 'N/A'}\n`;
-    augmentedPrompt += `- Summary: ${recipe.summary}\n`;
-    augmentedPrompt += `- Key Ingredients: ${recipe.ingredients.slice(0, 5).map(i => i.name).join(', ')}\n\n`;
-  });
-  
-  augmentedPrompt += '\nUse these recipes as inspiration but create something unique that fits the specific requirements.';
-  
-  return augmentedPrompt;
-}
-
-/**
- * Generate recipe using RAG
- */
-async function generateRecipeWithRAG({
-  requirements,
-  preferences,
-  similarRecipes
-}) {
-  const basePrompt = `Create a recipe with these requirements:
-    - Meal Type: ${requirements.meal_type}
-    - Servings: ${requirements.servings || 2}
-    - Dietary Restrictions: ${preferences.dietary_restrictions?.join(', ') || 'None'}
-    - Avoid: ${[...(preferences.allergies || []), ...(preferences.disliked_ingredients || [])].join(', ') || 'None'}
-    - Target Calories: ${requirements.calorie_target || 'Flexible'}
-    - Cuisine Preference: ${requirements.cuisine || 'Any'}
-  `;
-  
-  const augmentedPrompt = augmentPromptWithRecipes(basePrompt, similarRecipes);
-  
-  const completion = await openAIClient.chat.completions.create({
-    model: process.env.OPENAI_MODEL || "gpt-4-turbo",
-    messages: [
-      { 
-        role: "system", 
-        content: "You are a professional chef creating recipes based on similar successful dishes. Generate recipes in valid JSON format with all measurements in grams or milliliters." 
-      },
-      { role: "user", content: augmentedPrompt }
-    ],
-    response_format: { type: "json_object" },
-    temperature: 0.7
-  });
-  
-  return JSON.parse(completion.choices[0].message.content);
-}
-
-/**
- * Update recipe embeddings in database (batch process)
- */
-async function updateRecipeEmbeddings() {
-  const recipes = await Recipe.findAll({
-    where: {
-      embedding: null
-    },
-    limit: 100 // Process in batches
-  });
-  
-  for (const recipe of recipes) {
-    const text = `${recipe.title} ${recipe.cuisine} ${recipe.summary} ${recipe.dietary_tags?.join(' ')}`;
+  /**
+   * NEW: Search recipes with RAG - respects dietary restrictions
+   */
+  async searchRecipesWithRAG({ 
+    query, 
+    dietary_restrictions = [], 
+    excluded_ingredients = [], 
+    limit = 10,
+    meal_type = null 
+  }) {
     try {
-      const embedding = await generateEmbedding(text);
-      if (embedding) {
-        await recipe.update({ embedding });
+      console.log(`🔍 RAG Search: "${query}" with restrictions: ${dietary_restrictions.join(', ')}`);
+      
+      // Build where clause with dietary restrictions
+      const where = {};
+      
+      // Filter by meal type if specified
+      if (meal_type) {
+        where.meal = meal_type;
       }
+      
+      // Apply dietary restrictions
+      const andConditions = [];
+      
+      if (dietary_restrictions?.length > 0) {
+        const dietaryConditions = [];
+        
+        dietary_restrictions.forEach(restriction => {
+          const lowerRestriction = restriction.toLowerCase();
+          
+          switch(lowerRestriction) {
+            case 'vegan':
+              dietaryConditions.push(
+                sequelize.literal(`dietary_tags @> '"vegan"'::jsonb`)
+              );
+              break;
+              
+            case 'vegetarian':
+              dietaryConditions.push(
+                sequelize.literal(`(dietary_tags @> '"vegetarian"'::jsonb OR dietary_tags @> '"vegan"'::jsonb)`)
+              );
+              break;
+              
+            case 'pescatarian':
+              dietaryConditions.push(
+                sequelize.literal(`(
+                  dietary_tags @> '"pescatarian"'::jsonb OR 
+                  dietary_tags @> '"vegetarian"'::jsonb OR 
+                  dietary_tags @> '"vegan"'::jsonb OR
+                  LOWER(title) LIKE '%fish%' OR LOWER(title) LIKE '%salmon%'
+                ) AND NOT (
+                  LOWER(title) LIKE '%chicken%' OR LOWER(title) LIKE '%beef%' OR 
+                  LOWER(title) LIKE '%pork%' OR LOWER(title) LIKE '%bacon%'
+                )`)
+              );
+              break;
+              
+            case 'gluten-free':
+              dietaryConditions.push(
+                sequelize.literal(`dietary_tags @> '"gluten-free"'::jsonb`)
+              );
+              break;
+              
+            case 'dairy-free':
+              dietaryConditions.push(
+                sequelize.literal(`dietary_tags @> '"dairy-free"'::jsonb`)
+              );
+              break;
+              
+            case 'keto':
+              dietaryConditions.push(
+                sequelize.literal(`(dietary_tags @> '"keto"'::jsonb AND (nutritional_info->>'carbs')::float < 20)`)
+              );
+              break;
+              
+            case 'paleo':
+              dietaryConditions.push(
+                sequelize.literal(`dietary_tags @> '"paleo"'::jsonb`)
+              );
+              break;
+              
+            case 'low-carb':
+              dietaryConditions.push(
+                sequelize.literal(`(nutritional_info->>'carbs')::float < 30`)
+              );
+              break;
+          }
+        });
+        
+        if (dietaryConditions.length > 0) {
+          andConditions.push(sequelize.literal(`(${dietaryConditions.map(c => c.val).join(' OR ')})`));
+        }
+      }
+      
+      // Exclude allergenic ingredients
+      if (excluded_ingredients?.length > 0) {
+        const allergyMap = {
+          'peanuts': ['peanut', 'groundnut'],
+          'tree-nuts': ['almond', 'walnut', 'cashew', 'pecan'],
+          'milk': ['milk', 'cream', 'butter', 'cheese', 'yogurt'],
+          'eggs': ['egg', 'mayonnaise'],
+          'soy': ['soy', 'tofu'],
+          'wheat': ['wheat', 'flour', 'bread', 'pasta'],
+          'fish': ['fish', 'salmon', 'tuna'],
+          'shellfish': ['shrimp', 'crab', 'lobster']
+        };
+        
+        excluded_ingredients.forEach(allergy => {
+          const patterns = allergyMap[allergy.toLowerCase()] || [allergy];
+          patterns.forEach(pattern => {
+            andConditions.push(
+              sequelize.literal(`NOT (LOWER(title) LIKE '%${pattern}%' OR LOWER(ingredients::text) LIKE '%${pattern}%')`)
+            );
+          });
+        });
+      }
+      
+      if (andConditions.length > 0) {
+        where[Op.and] = andConditions;
+      }
+      
+      // Get candidate recipes
+      const candidateRecipes = await Recipe.findAll({
+        where,
+        limit: Math.min(limit * 5, 100) // Get more candidates for ranking
+      });
+      
+      console.log(`  Found ${candidateRecipes.length} candidate recipes`);
+      
+      if (candidateRecipes.length === 0) {
+        return [];
+      }
+      
+      // Generate query embedding
+      const queryEmbedding = this.generateQueryEmbedding({ query, meal_type }, { dietary_restrictions });
+      
+      // Rank recipes by relevance
+      const rankedRecipes = candidateRecipes.map(recipe => {
+        const recipeEmbedding = this.generateEmbedding(recipe);
+        const relevanceScore = this.cosineSimilarity(queryEmbedding, recipeEmbedding);
+        
+        return {
+          ...recipe.toJSON(),
+          id: recipe.id,
+          _id: recipe.id, // For compatibility
+          relevance_score: relevanceScore
+        };
+      });
+      
+      // Sort by relevance
+      rankedRecipes.sort((a, b) => b.relevance_score - a.relevance_score);
+      
+      const topResults = rankedRecipes.slice(0, limit);
+      console.log(`  Returning top ${topResults.length} recipes`);
+      
+      return topResults;
+      
     } catch (error) {
-      console.log(`Skipping embedding for recipe ${recipe.id}`);
+      console.error('❌ RAG search error:', error);
+      return [];
     }
-    
-    // Rate limiting
-    await new Promise(resolve => setTimeout(resolve, 100));
   }
-  
-  console.log(`Updated embeddings for ${recipes.length} recipes`);
-}
 
-/**
- * Update ingredient embeddings
- */
-async function updateIngredientEmbeddings() {
-  const ingredients = await Ingredient.findAll({
-    where: {
-      embedding: null
-    },
-    limit: 100
-  });
-  
-  for (const ingredient of ingredients) {
-    const text = `${ingredient.label} ${ingredient.category}`;
+  /**
+   * Generate query embedding based on user preferences
+   */
+  generateQueryEmbedding(userQuery, preferences) {
+    const features = [];
+    
+    const allDietaryTags = [
+      'vegan', 'vegetarian', 'pescatarian', 'gluten-free', 'dairy-free',
+      'keto', 'paleo', 'whole30', 'low-carb', 'low-fat', 'mediterranean',
+      'diabetic-friendly', 'low-sodium', 'high-protein'
+    ];
+    
+    allDietaryTags.forEach(tag => {
+      const hasPreference = preferences?.dietary_restrictions?.includes(tag) ? 1 : 0;
+      features.push(hasPreference);
+    });
+    
+    features.push((preferences?.calorie_target || 500) / 1000);
+    features.push((preferences?.protein_target || 30) / 100);
+    features.push((preferences?.carbs_target || 50) / 100);
+    features.push((preferences?.fats_target || 20) / 100);
+    
+    const cuisines = ['American', 'Italian', 'Mexican', 'Asian', 'Mediterranean', 
+                     'Indian', 'Thai', 'Japanese', 'French', 'Greek'];
+    cuisines.forEach(cuisine => {
+      const hasCuisine = preferences?.cuisine_preferences?.includes(cuisine) ? 1 : 0;
+      features.push(hasCuisine);
+    });
+    
+    const mealTypes = ['breakfast', 'lunch', 'dinner', 'snack'];
+    mealTypes.forEach(meal => {
+      features.push(userQuery.meal_type === meal ? 1 : 0);
+    });
+    
+    return features;
+  }
+
+  /**
+   * Retrieve relevant recipes based on user query
+   */
+  async retrieveRelevantRecipes(userQuery, preferences, limit = 10) {
     try {
-      const embedding = await generateEmbedding(text);
-      if (embedding) {
-        await ingredient.update({ embedding });
+      const where = {};
+      
+      if (userQuery.meal_type) {
+        where.meal = userQuery.meal_type;
       }
+      
+      if (preferences?.cuisine_preferences?.length > 0) {
+        where.cuisine = { [Op.in]: preferences.cuisine_preferences };
+      }
+      
+      const candidateRecipes = await Recipe.findAll({
+        where,
+        limit: 100
+      });
+      
+      const queryEmbedding = this.generateQueryEmbedding(userQuery, preferences);
+      
+      const rankedRecipes = candidateRecipes.map(recipe => {
+        const recipeEmbedding = this.generateEmbedding(recipe);
+        const relevanceScore = this.cosineSimilarity(queryEmbedding, recipeEmbedding);
+        
+        return {
+          recipe,
+          relevanceScore
+        };
+      });
+      
+      rankedRecipes.sort((a, b) => b.relevanceScore - a.relevanceScore);
+      
+      return rankedRecipes.slice(0, limit).map(item => ({
+        id: item.recipe.id,
+        title: item.recipe.title,
+        relevance_score: item.relevanceScore,
+        recipe: item.recipe
+      }));
+      
     } catch (error) {
-      console.log(`Skipping embedding for ingredient ${ingredient.id}`);
+      console.error('Error retrieving recipes:', error);
+      return [];
+    }
+  }
+
+  /**
+   * Ingredient substitution using RAG
+   */
+  async findIngredientSubstitutes(originalIngredient, dietary_restrictions, allergies) {
+    try {
+      const original = await Ingredient.findOne({
+        where: {
+          label: { [Op.iLike]: `%${originalIngredient}%` }
+        }
+      });
+      
+      if (!original) {
+        return this.getFallbackSubstitutes(originalIngredient);
+      }
+      
+      const where = {
+        category: original.category,
+        id: { [Op.ne]: original.id }
+      };
+      
+      if (allergies?.length > 0) {
+        const excludePatterns = [];
+        allergies.forEach(allergy => {
+          excludePatterns.push({ label: { [Op.notILike]: `%${allergy}%` } });
+        });
+        where[Op.and] = excludePatterns;
+      }
+      
+      const candidates = await Ingredient.findAll({
+        where,
+        limit: 20
+      });
+      
+      const rankedSubstitutes = candidates.map(candidate => {
+        const origNutrition = original.nutrition;
+        const candNutrition = candidate.nutrition;
+        
+        const calorieDiff = Math.abs(origNutrition.calories - candNutrition.calories);
+        const proteinDiff = Math.abs(origNutrition.protein - candNutrition.protein);
+        const carbDiff = Math.abs(origNutrition.carbs - candNutrition.carbs);
+        const fatDiff = Math.abs(origNutrition.fats - candNutrition.fats);
+        
+        const similarity = 1 / (1 + calorieDiff/100 + proteinDiff/10 + carbDiff/10 + fatDiff/10);
+        
+        return {
+          name: candidate.label,
+          quantity_ratio: '1:1',
+          notes: `Similar nutritional profile to ${originalIngredient}`,
+          nutritional_impact: `${candNutrition.calories} cal, ${candNutrition.protein}g protein`,
+          similarity_score: similarity
+        };
+      });
+      
+      rankedSubstitutes.sort((a, b) => b.similarity_score - a.similarity_score);
+      
+      return rankedSubstitutes.slice(0, 5);
+      
+    } catch (error) {
+      console.error('Error finding substitutes:', error);
+      return this.getFallbackSubstitutes(originalIngredient);
+    }
+  }
+
+  /**
+   * Fallback substitutes when database lookup fails
+   */
+  getFallbackSubstitutes(ingredient) {
+    const commonSubs = {
+      'butter': [
+        { name: 'coconut oil', quantity_ratio: '1:1', notes: 'For baking and cooking' },
+        { name: 'olive oil', quantity_ratio: '3/4:1', notes: 'Best for savory dishes' }
+      ],
+      'milk': [
+        { name: 'almond milk', quantity_ratio: '1:1', notes: 'Lower calorie option' },
+        { name: 'oat milk', quantity_ratio: '1:1', notes: 'Creamier texture' }
+      ],
+      'eggs': [
+        { name: 'flax eggs', quantity_ratio: '1:1', notes: '1 tbsp ground flax + 3 tbsp water per egg' },
+        { name: 'applesauce', quantity_ratio: '1/4 cup:1 egg', notes: 'For baking' }
+      ],
+      'flour': [
+        { name: 'almond flour', quantity_ratio: '1:1', notes: 'Gluten-free' },
+        { name: 'coconut flour', quantity_ratio: '1/4:1', notes: 'Very absorbent' }
+      ]
+    };
+    
+    const lowerIngredient = ingredient.toLowerCase().trim();
+    
+    for (const [key, subs] of Object.entries(commonSubs)) {
+      if (lowerIngredient.includes(key) || key.includes(lowerIngredient)) {
+        return subs;
+      }
     }
     
-    // Rate limiting
-    await new Promise(resolve => setTimeout(resolve, 100));
+    return [{
+      name: 'No specific substitute found',
+      quantity_ratio: 'varies',
+      notes: `Try searching online for "${ingredient} substitute"`
+    }];
   }
-  
-  console.log(`Updated embeddings for ${ingredients.length} ingredients`);
 }
 
-module.exports = {
-  generateEmbedding,
-  cosineSimilarity,
-  findSimilarRecipesRAG,
-  augmentPromptWithRecipes,
-  generateRecipeWithRAG,
-  updateRecipeEmbeddings,
-  updateIngredientEmbeddings
-};
+// Export both the class instance and the searchRecipesWithRAG function
+const ragServiceInstance = new RAGService();
+
+module.exports = ragServiceInstance;
+module.exports.searchRecipesWithRAG = ragServiceInstance.searchRecipesWithRAG.bind(ragServiceInstance);

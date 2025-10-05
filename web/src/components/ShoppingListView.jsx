@@ -17,23 +17,29 @@ export default function ShoppingListView({ shoppingList, onGenerateNew }) {
   });
 
   const handleItemCheck = (itemId) => {
-    setItems(items.map(item => 
-      item.ingredient_id === itemId 
+    setItems(items.map(item => {
+      // Create unique item identifier
+      const uniqueId = `${item.ingredient_id}_${item.name}`;
+      return uniqueId === itemId 
         ? { ...item, checked: !item.checked }
-        : item
-    ));
+        : item;
+    }));
   };
 
   const handleQuantityChange = (itemId, newQuantity) => {
-    setItems(items.map(item => 
-      item.ingredient_id === itemId 
-        ? { ...item, quantity: parseFloat(newQuantity) }
-        : item
-    ));
+    setItems(items.map(item => {
+      const uniqueId = `${item.ingredient_id}_${item.name}`;
+      return uniqueId === itemId 
+        ? { ...item, quantity: parseFloat(newQuantity) || 0 }
+        : item;
+    }));
   };
 
   const handleRemoveItem = (itemId) => {
-    setItems(items.filter(item => item.ingredient_id !== itemId));
+    setItems(items.filter(item => {
+      const uniqueId = `${item.ingredient_id}_${item.name}`;
+      return uniqueId !== itemId;
+    }));
   };
 
   const handleSave = async () => {
@@ -117,7 +123,7 @@ export default function ShoppingListView({ shoppingList, onGenerateNew }) {
           </div>
         </div>
         <p className="text-sm text-gray-600 mt-1">
-          Generated: {new Date(shoppingList.generated_date).toLocaleDateString()}
+          Generated: {new Date(shoppingList.generated_date || shoppingList.createdAt).toLocaleDateString()}
         </p>
       </div>
 
@@ -133,50 +139,57 @@ export default function ShoppingListView({ shoppingList, onGenerateNew }) {
             </h4>
             
             <div className="space-y-2">
-              {categoryItems.map((item) => (
-                <div 
-                  key={item.ingredient_id}
-                  className={`flex items-center justify-between p-2 rounded ${
-                    item.checked ? 'bg-gray-50 opacity-50' : 'bg-white hover:bg-gray-50'
-                  }`}
-                >
-                  <div className="flex items-center flex-1">
-                    <input
-                      type="checkbox"
-                      checked={item.checked}
-                      onChange={() => handleItemCheck(item.ingredient_id)}
-                      className="mr-3 h-4 w-4 text-indigo-600"
-                    />
-                    <span className={item.checked ? 'line-through' : ''}>
-                      {item.name}
-                    </span>
-                  </div>
-                  
-                  <div className="flex items-center space-x-2">
-                    {editMode ? (
-                      <>
-                        <input
-                          type="number"
-                          value={item.quantity}
-                          onChange={(e) => handleQuantityChange(item.ingredient_id, e.target.value)}
-                          className="w-20 px-2 py-1 border rounded text-sm"
-                        />
-                        <span className="text-sm text-gray-500">{item.unit}</span>
-                        <button
-                          onClick={() => handleRemoveItem(item.ingredient_id)}
-                          className="text-red-500 hover:text-red-700"
-                        >
-                          ✕
-                        </button>
-                      </>
-                    ) : (
-                      <span className="text-sm text-gray-600">
-                        {formatQuantity(item.quantity, item.unit)}
+              {categoryItems.map((item, index) => {
+                // Create unique identifier for each item
+                const uniqueId = `${item.ingredient_id}_${item.name}`;
+                
+                return (
+                  <div 
+                    key={`${category}_${uniqueId}_${index}`}
+                    className={`flex items-center justify-between p-2 rounded ${
+                      item.checked ? 'bg-gray-50 opacity-50' : 'bg-white hover:bg-gray-50'
+                    }`}
+                  >
+                    <div className="flex items-center flex-1">
+                      <input
+                        type="checkbox"
+                        checked={item.checked || false}
+                        onChange={() => handleItemCheck(uniqueId)}
+                        className="mr-3 h-4 w-4 text-indigo-600"
+                      />
+                      <span className={item.checked ? 'line-through' : ''}>
+                        {item.name}
                       </span>
-                    )}
+                    </div>
+                    
+                    <div className="flex items-center space-x-2">
+                      {editMode ? (
+                        <>
+                          <input
+                            type="number"
+                            value={item.quantity || ''}
+                            onChange={(e) => handleQuantityChange(uniqueId, e.target.value)}
+                            className="w-20 px-2 py-1 border rounded text-sm"
+                            step="0.1"
+                            min="0"
+                          />
+                          <span className="text-sm text-gray-500">{item.unit}</span>
+                          <button
+                            onClick={() => handleRemoveItem(uniqueId)}
+                            className="text-red-500 hover:text-red-700"
+                          >
+                            ✕
+                          </button>
+                        </>
+                      ) : (
+                        <span className="text-sm text-gray-600">
+                          {formatQuantity(item.quantity, item.unit)}
+                        </span>
+                      )}
+                    </div>
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           </div>
         ))}
@@ -194,7 +207,9 @@ export default function ShoppingListView({ shoppingList, onGenerateNew }) {
             <div 
               className="bg-green-600 h-2 rounded-full transition-all"
               style={{ 
-                width: `${(items.filter(i => i.checked).length / items.length) * 100}%` 
+                width: items.length > 0 
+                  ? `${(items.filter(i => i.checked).length / items.length) * 100}%`
+                  : '0%'
               }}
             />
           </div>

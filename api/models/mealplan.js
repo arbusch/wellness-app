@@ -123,7 +123,8 @@ module.exports = (sequelize, DataTypes) => {
       type: DataTypes.JSONB,
     },
     generation_prompts: {
-      type: DataTypes.JSONB,
+      type: DataTypes.JSON,
+      allowNull: true
     }
   }, {
     sequelize,
