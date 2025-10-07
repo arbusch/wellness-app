@@ -777,7 +777,7 @@ async function getProgressSummary(userId, params) {
     } else if (time_period === 'quarter') {
       startDate.setDate(startDate.getDate() - 90);
     } else {
-      startDate = new Date(profile.created_at);
+      startDate = new Date(profile.createdAt);  // ✅ Changed from created_at
     }
 
     // Weight progress
@@ -785,9 +785,9 @@ async function getProgressSummary(userId, params) {
       const weightHistory = await db.WeightHistory.findAll({
         where: {
           user_id: userId,
-          recorded_at: { [Op.gte]: startDate }
+          createdAt: { [Op.gte]: startDate }  // ✅ Changed from recorded_at
         },
-        order: [['recorded_at', 'ASC']]
+        order: [['createdAt', 'ASC']]  // ✅ Changed from recorded_at
       });
 
       const startWeight = weightHistory[0]?.weight_kg || profile.starting_weight_kg;
@@ -837,9 +837,9 @@ async function getProgressSummary(userId, params) {
       const wellnessHistory = await db.WellnessScoreHistory.findAll({
         where: {
           user_id: userId,
-          recorded_at: { [Op.gte]: startDate }
+          createdAt: { [Op.gte]: startDate }  // ✅ Changed from recorded_at
         },
-        order: [['recorded_at', 'ASC']]
+        order: [['createdAt', 'ASC']]  // ✅ Changed from recorded_at
       });
 
       const startScore = wellnessHistory[0]?.wellness_score || 0;
@@ -878,16 +878,16 @@ async function getChartData(userId, params) {
       const weightData = await db.WeightHistory.findAll({
         where: {
           user_id: userId,
-          recorded_at: { [Op.gte]: startDate }
+          createdAt: { [Op.gte]: startDate }  // ✅ Changed from recorded_at
         },
-        order: [['recorded_at', 'ASC']],
-        attributes: ['weight_kg', 'recorded_at']
+        order: [['createdAt', 'ASC']],  // ✅ Changed from recorded_at
+        attributes: ['weight_kg', 'createdAt']  // ✅ Changed from recorded_at
       });
 
       result = {
         chart_type: 'weight_trend',
         data: weightData.map(w => ({
-          date: w.recorded_at.toISOString().split('T')[0],
+          date: w.createdAt.toISOString().split('T')[0],  // ✅ Changed from recorded_at
           weight_kg: w.weight_kg
         })),
         trend_description: describeTrend(weightData.map(w => w.weight_kg))
@@ -896,16 +896,16 @@ async function getChartData(userId, params) {
       const wellnessData = await db.WellnessScoreHistory.findAll({
         where: {
           user_id: userId,
-          recorded_at: { [Op.gte]: startDate }
+          createdAt: { [Op.gte]: startDate }  // ✅ Changed from recorded_at
         },
-        order: [['recorded_at', 'ASC']],
-        attributes: ['wellness_score', 'recorded_at']
+        order: [['createdAt', 'ASC']],  // ✅ Changed from recorded_at
+        attributes: ['wellness_score', 'createdAt']  // ✅ Changed from recorded_at
       });
 
       result = {
         chart_type: 'wellness_trend',
         data: wellnessData.map(w => ({
-          date: w.recorded_at.toISOString().split('T')[0],
+          date: w.createdAt.toISOString().split('T')[0],  // ✅ Changed from recorded_at
           score: w.wellness_score
         })),
         trend_description: describeTrend(wellnessData.map(w => w.wellness_score))
