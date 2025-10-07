@@ -545,7 +545,7 @@ exports.getMealPlans = async (req, res) => {
 
     const mealPlans = await MealPlan.findAll({
       where,
-      order: [['createdAt', 'DESC']],
+      order: [['updatedAt', 'DESC']],  // FIXED: Changed from createdAt to updatedAt
       include: [{
         model: Meal,
         as: 'meals',

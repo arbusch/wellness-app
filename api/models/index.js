@@ -40,6 +40,9 @@ fs
     db[model.name] = model;
   });
 
+  const ConversationModel = require('./conversation');
+db.Conversation = ConversationModel(sequelize);
+
 // ← setup associations
 Object.keys(db).forEach(modelName => {
   if (db[modelName].associate) {

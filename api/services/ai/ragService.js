@@ -9,45 +9,73 @@ class RAGService {
     this.embeddingCache = new Map();
   }
 
-  /**
-   * Generate embeddings for recipe (simplified vector representation)
-   */
-  generateEmbedding(recipe) {
-    const features = [];
-    
-    const allDietaryTags = [
-      'vegan', 'vegetarian', 'pescatarian', 'gluten-free', 'dairy-free',
-      'keto', 'paleo', 'whole30', 'low-carb', 'low-fat', 'mediterranean',
-      'diabetic-friendly', 'low-sodium', 'high-protein'
-    ];
-    
-    allDietaryTags.forEach(tag => {
-      const hasDietaryTag = recipe.dietary_tags?.includes(tag) ? 1 : 0;
-      features.push(hasDietaryTag);
-    });
-    
-    const nutrition = typeof recipe.nutritional_info === 'string' 
-      ? JSON.parse(recipe.nutritional_info) 
-      : recipe.nutritional_info;
-    
-    features.push(nutrition.calories / 1000);
-    features.push(nutrition.protein / 100);
-    features.push(nutrition.carbs / 100);
-    features.push(nutrition.fats / 100);
-    
-    const cuisines = ['American', 'Italian', 'Mexican', 'Asian', 'Mediterranean', 
-                     'Indian', 'Thai', 'Japanese', 'French', 'Greek'];
-    cuisines.forEach(cuisine => {
-      features.push(recipe.cuisine === cuisine ? 1 : 0);
-    });
-    
-    const mealTypes = ['breakfast', 'lunch', 'dinner', 'snack'];
-    mealTypes.forEach(meal => {
-      features.push(recipe.meal === meal ? 1 : 0);
-    });
-    
-    return features;
+/**
+ * Generate embeddings for recipe (simplified vector representation)
+ */
+generateEmbedding(recipe) {
+  const features = [];
+  
+  const allDietaryTags = [
+    'vegan', 'vegetarian', 'pescatarian', 'gluten-free', 'dairy-free',
+    'keto', 'paleo', 'whole30', 'low-carb', 'low-fat', 'mediterranean',
+    'diabetic-friendly', 'low-sodium', 'high-protein'
+  ];
+  
+  // FIXED: Safely parse dietary_tags
+  let dietaryTags = [];
+  if (recipe.dietary_tags) {
+    if (Array.isArray(recipe.dietary_tags)) {
+      dietaryTags = recipe.dietary_tags;
+    } else if (typeof recipe.dietary_tags === 'string') {
+      try {
+        dietaryTags = JSON.parse(recipe.dietary_tags);
+      } catch (e) {
+        console.warn('Failed to parse dietary_tags:', e);
+        dietaryTags = [];
+      }
+    }
   }
+  
+  allDietaryTags.forEach(tag => {
+    const hasDietaryTag = dietaryTags.includes(tag) ? 1 : 0;
+    features.push(hasDietaryTag);
+  });
+  
+  // FIXED: Safely parse nutritional_info
+  let nutrition = {};
+  if (recipe.nutritional_info) {
+    if (typeof recipe.nutritional_info === 'string') {
+      try {
+        nutrition = JSON.parse(recipe.nutritional_info);
+      } catch (e) {
+        console.warn('Failed to parse nutritional_info:', e);
+        nutrition = { calories: 0, protein: 0, carbs: 0, fats: 0 };
+      }
+    } else {
+      nutrition = recipe.nutritional_info;
+    }
+  } else {
+    nutrition = { calories: 0, protein: 0, carbs: 0, fats: 0 };
+  }
+  
+  features.push((nutrition.calories || 0) / 1000);
+  features.push((nutrition.protein || 0) / 100);
+  features.push((nutrition.carbs || 0) / 100);
+  features.push((nutrition.fats || 0) / 100);
+  
+  const cuisines = ['American', 'Italian', 'Mexican', 'Asian', 'Mediterranean', 
+                   'Indian', 'Thai', 'Japanese', 'French', 'Greek'];
+  cuisines.forEach(cuisine => {
+    features.push(recipe.cuisine === cuisine ? 1 : 0);
+  });
+  
+  const mealTypes = ['breakfast', 'lunch', 'dinner', 'snack'];
+  mealTypes.forEach(meal => {
+    features.push(recipe.meal === meal ? 1 : 0);
+  });
+  
+  return features;
+}
 
   /**
    * Calculate cosine similarity between two vectors

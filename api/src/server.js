@@ -18,6 +18,8 @@ const setupRouter = require('./routes/setup');
 const exportRouter = require('./routes/export');
 const mealPlanningRoutes = require('./routes/mealPlanning');
 const authOauthRouter = require('./routes/authOAuth');
+const assistantRouter = require('./routes/assistant');
+
 
 const app = express();
 app.use(express.json());
@@ -121,6 +123,10 @@ app.use('/export', exportRouter);
 // ─── Meal Planning Routes - NOW WITH /api PREFIX ─────────────────────────────────
 app.use('/api/meal-planning', mealPlanningRoutes);
 app.use('/meal-planning', mealPlanningRoutes);
+
+// AI Assistant routes
+app.use('/api/assistant', assistantRouter);
+
 
 // ─── Protected Example Route ──────────────────────────────────────────────────────
 app.get('/profile', authMiddleware, async (req, res) => {

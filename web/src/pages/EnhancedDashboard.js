@@ -429,32 +429,37 @@ const EnhancedDashboard = () => {
               </h1>
             </div>
             
-            <div className="flex items-center space-x-4">
-              <button
-                onClick={() => navigate('/meal-planning')}
-                className="text-gray-700 hover:text-gray-900 font-medium"
-              >
-                🍽️ Meals
-              </button>
-              <button
-                onClick={() => navigate('/activities')}
-                className="text-gray-700 hover:text-gray-900 font-medium"
-              >
-                💪 Activity
-              </button>
-              <button
-                onClick={() => navigate('/insights')}
-                className="text-gray-700 hover:text-gray-900 font-medium"
-              >
-                🧠 Insights
-              </button>
-              <button
-                onClick={() => navigate('/export')}
-                className="text-gray-700 hover:text-gray-900 font-medium"
-              >
-                📊 Export
-              </button>
-              
+<div className="flex items-center space-x-4">
+  <button
+    onClick={() => navigate('/meal-planning')}
+    className="text-gray-700 hover:text-gray-900 font-medium"
+  >
+    🍽️ Meals
+  </button>
+  <button
+    onClick={() => navigate('/activities')}
+    className="text-gray-700 hover:text-gray-900 font-medium"
+  >
+    💪 Activity
+  </button>
+  <button
+    onClick={() => navigate('/insights')}
+    className="text-gray-700 hover:text-gray-900 font-medium"
+  >
+    🧠 Insights
+  </button>
+  <button
+    onClick={() => navigate('/assistant')}
+    className="text-gray-700 hover:text-gray-900 font-medium"
+  >
+    🤖 AI Assistant
+  </button>
+  <button
+    onClick={() => navigate('/export')}
+    className="text-gray-700 hover:text-gray-900 font-medium"
+  >
+    📊 Export
+  </button>
               <div className="relative">
                 <button
                   onClick={() => setShowProfileMenu(!showProfileMenu)}

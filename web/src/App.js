@@ -19,6 +19,7 @@ import PrivacySettings from './pages/PrivacySettings';
 import RateLimitTest from './pages/RateLimitTest';
 import OAuthCallback from './pages/OAuthCallback';
 import { LogWeight, LogActivity } from './pages/LogForms';
+import Assistant from './pages/Assistant';
 
 function App() {
   return (
@@ -37,6 +38,8 @@ function App() {
         <Route path="/enable-2fa" element={<Enable2FA />} />
         <Route path="/profile" element={<Profile />} />
         <Route path="/" element={<Login />} />
+        <Route path="/assistant" element={<Assistant />} />  {/* ✅ NEW */}
+
         
         {/* Privacy routes */}
         <Route path="/privacy-consent" element={<PrivacyConsent />} />
